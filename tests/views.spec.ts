@@ -1,0 +1,28 @@
+import { expect, test } from '@playwright/test'
+
+test('today counts each visible word once, including skipped words, and resets on the next date', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00'))
+  await page.goto('/')
+  const count = page.locator('.daily-views strong')
+  await expect(count).toHaveText('1')
+  const first = await page.locator('.flashcard .word').innerText()
+  await page.getByRole('button', { name: 'Пропустити' }).click()
+  await expect(count).toHaveText('2')
+  await page.getByRole('button', { name: 'Скасувати' }).click()
+  await expect(page.locator('.flashcard .word')).toHaveText(first)
+  await expect(count).toHaveText('2')
+  await page.reload()
+  await expect(count).toHaveText('2')
+  await page.getByRole('button', { name: 'Статистика' }).click()
+  await expect(count).toHaveText('2')
+  await expect(page.locator('.metrics > div').filter({ hasText: 'Переглянуті' })).toHaveText('0Переглянуті')
+
+  await page.clock.setFixedTime(new Date('2026-12-02T12:00:00'))
+  await page.reload()
+  await expect(count).toHaveText('1')
+  await expect(page.locator('.flashcard .word')).toHaveText(first)
+  await page.getByRole('button', { name: 'Знаю', exact: true }).click()
+  await expect(count).toHaveText('2')
+  await page.getByRole('button', { name: 'Статистика' }).click()
+  await expect(count).toHaveText('2')
+})

@@ -1,0 +1,49 @@
+{
+  "words": 25000,
+  "forwardHeadwordsAfterFilter": 20672,
+  "uniqueCandidates": 26178,
+  "levels": {
+    "A1": 973,
+    "A2": 1172,
+    "B2": 2056,
+    "B1": 1912,
+    "C1": 18486,
+    "C2": 401
+  },
+  "approximateLevels": 18128,
+  "generatedIPA": 5487,
+  "missingIPA": 0,
+  "examples": 3226,
+  "editorialEntries": 145,
+  "reorderedEntries": 916,
+  "sources": {
+    "en-uk.zip": {
+      "url": "https://github.com/DanielGregorini/koreader-dicts/releases/latest/download/en-uk.zip",
+      "sha256": "2e5dfd0b86e5d9a8dd3d5f6eff932285829a5d3ef8d2cc6e8c6558d7e06583e3"
+    },
+    "uk-en.zip": {
+      "url": "https://github.com/DanielGregorini/koreader-dicts/releases/latest/download/uk-en.zip",
+      "sha256": "690c61e8bb7673e0bdeab6f0bd5c5884f648998373dfdd9b04b9c5d4e7bfb76d"
+    },
+    "cefr.csv": {
+      "url": "https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/master/cefrj-vocabulary-profile-1.5.csv",
+      "sha256": "b0dd3c635f1c9a4fdf1490c7e5b7c48e8bbe55b652ad0c9860a95f98e10ae498"
+    },
+    "octanove.csv": {
+      "url": "https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/master/octanove-vocabulary-profile-c1c2-1.0.csv",
+      "sha256": "18c33a407f2f89f7b8de9671c6d45fe3ea0bce45e7d2d7dcaab48d73e0f7b380"
+    },
+    "freq.gz": {
+      "url": "https://raw.githubusercontent.com/rspeer/wordfreq/master/wordfreq/data/large_en.msgpack.gz",
+      "sha256": "dffae8066b78dce0a6667cf5f58e567054f902674667090a7ac8a8a44628b05c"
+    },
+    "ipa.txt": {
+      "url": "https://raw.githubusercontent.com/open-dict-data/ipa-dict/master/data/en_US.txt",
+      "sha256": "2af6f154a5c363275f052d1f85acedef38ed185ca9745aa4314be77f6b70de67"
+    },
+    "tatoeba.tsv": {
+      "url": "https://www.manythings.org/anki/ukr-eng.zip",
+      "sha256": "b45639a6f0be62278e2608b12ea8fe5e46d8363cd43eb1145063ca7470b68940"
+    }
+  }
+}

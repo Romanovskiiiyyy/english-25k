@@ -1,0 +1,312 @@
+"""Build a local, versioned English–Ukrainian vocabulary from public sources."""
+import argparse
+from collections import Counter, defaultdict
+import csv
+import gzip
+from hashlib import sha256
+from html import unescape
+import io
+import json
+from pathlib import Path
+import re
+import struct
+import unicodedata
+from urllib.request import urlretrieve
+from zipfile import ZipFile
+
+import msgpack
+
+ROOT = Path(__file__).resolve().parents[1]
+INPUT = ROOT / "work" / "sources"
+OUTPUT = ROOT / "public" / "data"
+SOURCES = {
+    **{f"{pair}.zip": f"https://github.com/DanielGregorini/koreader-dicts/releases/latest/download/{pair}.zip"
+       for pair in ("en-uk", "uk-en")},
+    "cefr.csv": "https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/master/cefrj-vocabulary-profile-1.5.csv",
+    "octanove.csv": "https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/master/octanove-vocabulary-profile-c1c2-1.0.csv",
+    "freq.gz": "https://raw.githubusercontent.com/rspeer/wordfreq/master/wordfreq/data/large_en.msgpack.gz",
+    "ipa.txt": "https://raw.githubusercontent.com/open-dict-data/ipa-dict/master/data/en_US.txt",
+    "tatoeba.tsv": "https://www.manythings.org/anki/ukr-eng.zip",
+}
+LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
+POS = {
+    "n.": "noun", "v.": "verb", "adj.": "adjective", "adv.": "adverb", "pron.": "pronoun",
+    "prep.": "preposition", "det.": "determiner", "conj.": "conjunction", "interj.": "interjection",
+    "num.": "numeral", "phr.": "phrase", "part.": "particle", "cont.": "contraction",
+    "art.": "article", "intj.": "interjection", "idiom": "phrase",
+}
+EN = re.compile(r"[a-z]+(?:[- '][a-z]+){0,3}\Z")
+UK = re.compile(r"[а-щьюяєіїґА-ЩЬЮЯЄІЇҐ]")
+UK_TERM = re.compile(r"[а-щьюяєіїґ]+(?:[ '’-][а-щьюяєіїґ]+){0,3}\Z", re.I)
+OBSOLETE = re.compile(r"\b(?:archaic|obsolete|dated|historical|misspelling|eye dialect|nonstandard)\b", re.I)
+INFLECTION = re.compile(r"\b(?:plural of|participle of|tense of|inflection of|third-person singular of|comparative of|superlative of)\b", re.I)
+SPECIALIZED = re.compile(r"\b(?:dialectal|rare|technical|shoemaking|heraldry|zoology|botany|taxonomy|law|medicine|chemistry|military|nautical|geometry|phonetics)\b", re.I)
+UK_TOKENS = re.compile(r"[а-щьюяєіїґ]+(?:'[а-щьюяєіїґ]+)?")
+EDITORIAL_IPA = {"use": "/juːz/", "lead": "/liːd/"}
+
+def clean(text):
+    return " ".join(unescape(re.sub(r"<[^>]+>", "", text)).split())
+
+def unaccent(text):
+    return unicodedata.normalize("NFC", text.replace("\u0301", ""))
+
+def key(text):
+    return unaccent(text).strip().lower().replace("’", "'")
+
+def articles(pair):
+    with ZipFile(INPUT / f"{pair}.zip") as archive:
+        def read(suffix):
+            return archive.read(next(name for name in archive.namelist() if name.endswith(suffix)))
+        idx = read(".idx")
+        data = gzip.decompress(read(".dict.dz"))
+    cursor = 0
+    while cursor < len(idx):
+        end = idx.index(0, cursor)
+        word = idx[cursor:end].decode()
+        start, size = struct.unpack_from(">II", idx, end + 1)
+        yield word, data[start:start + size].decode()
+        cursor = end + 9
+
+def blocks(article):
+    for label, contents in re.findall(r"<div><i>([^<]+)</i>(.*?)</div>", article, re.S):
+        if label not in POS:
+            continue
+        for sense in re.split(r"<br\s*/?>", contents):
+            qualifiers = " ".join(clean(value) for value in re.findall(r"<i[^>]*>(.*?)</i>", sense))
+            if OBSOLETE.search(qualifiers) or INFLECTION.search(clean(sense)):
+                continue
+            yield POS[label], sense, bool(SPECIALIZED.search(qualifiers))
+
+def terms(sense, reverse=False):
+    for value in re.findall(r"<b>(.*?)</b>", sense):
+        yield from re.split(r"[,;]", clean(value))
+    if reverse:
+        for value in re.findall(r"<span>(.*?)</span>", sense):
+            match = re.fullmatch(r"([a-z]+(?:[- '][a-z]+){0,3}) \([^()]+\)", clean(value))
+            if match:
+                yield match[1]
+
+def add_sense(entry, pos, values, specialized=False):
+    values = [value for value in dict.fromkeys(values) if value]
+    if not values:
+        return
+    if not specialized:
+        entry.setdefault("_general", set()).update((pos, value) for value in values)
+    existing = next((item for item in entry["senses"] if item["pos"] == pos), None)
+    if existing is None:
+        entry["senses"].append({"pos": pos, "translations": values[:10]})
+    else:
+        existing["translations"] = list(dict.fromkeys(existing["translations"] + values))[:10]
+
+def profiles():
+    levels = {}
+    for name in ("cefr.csv", "octanove.csv"):
+        with (INPUT / name).open(encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                for variant in row["headword"].split("/"):
+                    word = key(variant)
+                    level = row["CEFR"].strip()
+                    if word and level in LEVELS:
+                        levels.setdefault((word, row["pos"].strip()), level)
+    return levels
+
+def corpus():
+    with gzip.open(INPUT / "freq.gz") as src:
+        bins = msgpack.unpack(src, raw=False)
+    return {word: i / 100 for i, group in zip(range(900, -1, -1), bins[1:]) for word in group}
+
+def rank_meanings(entries, profile, editorial):
+    """Use learner levels and aligned usage as ranking signals, keeping editorial order where supplied."""
+    by_token = {}
+    for entry in entries:
+        word = key(entry["word"])
+        if " " in word:
+            continue
+        index = defaultdict(list)
+        for sense in entry["senses"]:
+            for term in sense["translations"]:
+                tokens = tuple(UK_TOKENS.findall(key(term)))
+                # Longer parenthetical glosses rarely occur verbatim in corpus examples.
+                if tokens and len(tokens) <= 4 and key(term) == " ".join(tokens):
+                    index[tokens].append((sense["pos"], term))
+        if index:
+            by_token[word] = index
+    counts = Counter()
+    examples = {}
+    seen_sentences = set()
+    with ZipFile(INPUT / "tatoeba.tsv") as archive:
+        src = io.TextIOWrapper(archive.open("ukr.txt"), encoding="utf-8-sig", newline="")
+        for en, uk, credit, *_ in csv.reader(src, delimiter="\t", quoting=csv.QUOTE_NONE):
+            en_tokens = re.findall(r"[a-z]+(?:'[a-z]+)?", key(en))
+            if not 4 <= len(en_tokens) <= 15 or len(uk) > 160:
+                continue
+            uk_tokens = UK_TOKENS.findall(key(uk))
+            phrases = {tuple(uk_tokens[i:i + size]) for i in range(len(uk_tokens))
+                       for size in range(1, min(4, len(uk_tokens) - i) + 1)}
+            for word in set(en_tokens):
+                index = by_token.get(word)
+                if not index:
+                    continue
+                matches = {pair for phrase in index.keys() & phrases for pair in index[phrase]}
+                if not matches:
+                    continue
+                for pos, term in matches:
+                    examples.setdefault((word, pos, term), {"en": en, "uk": uk, "credit": credit})
+                # Count distinct source sentences that point to a single part of speech.
+                if len({pos for pos, _ in matches}) == 1:
+                    for pos, term in matches:
+                        occurrence = (word, pos, term, en)
+                        if occurrence not in seen_sentences:
+                            seen_sentences.add(occurrence)
+                            counts[word, pos, term] += 1
+
+    reordered = 0
+    for entry in entries:
+        word = key(entry["word"])
+        senses = entry["senses"]
+        general = entry.pop("_general", set())
+        original = [(sense["pos"], tuple(sense["translations"])) for sense in senses]
+        if word not in editorial:
+            for sense in senses:
+                pos = sense["pos"]
+                sense["translations"].sort(key=lambda term: (
+                    (pos, term) not in general, -max(0, counts[word, pos, term] - 1),
+                ))
+
+            def priority(sense):
+                pos = sense["pos"]
+                level = profile.get((word, pos))
+                usage = max(counts[word, pos, term] for term in sense["translations"])
+                return (all((pos, term) not in general for term in sense["translations"]),
+                        LEVELS.index(level) if level else len(LEVELS), -max(0, usage - 1))
+
+            senses.sort(key=priority)
+        reordered += original != [(sense["pos"], tuple(sense["translations"])) for sense in senses]
+        primary = senses[0]
+        candidates = (examples.get((word, primary["pos"], term)) for term in primary["translations"][:3])
+        example = next((candidate for candidate in candidates if candidate), None)
+        if example:
+            entry["example"] = example
+    return reordered
+
+def build():
+    profile = profiles()
+    freq = corpus()
+    with (INPUT / "ipa.txt").open(encoding="utf-8") as f:
+        ipa = dict(line.rstrip("\n").split("\t", 1) for line in f if "\t" in line)
+    entries = {}
+    for original, article in articles("en-uk"):
+        word = key(original)
+        if not EN.fullmatch(word) or (len(word) == 1 and word not in {"a", "i"}):
+            continue
+        senses = {"senses": []}
+        for pos, sense, specialized in blocks(article):
+            add_sense(senses, pos, (unaccent(t.strip()) for t in terms(sense) if UK.search(t)), specialized)
+        if not senses["senses"]:
+            continue
+        match = re.search(r'<div style="color:#666666">(/[^<]+/)</div>', article)
+        entries[word] = dict(senses, word=word, source="KOReader en–uk",
+                             ipa=clean(match[1]) if match else ipa.get(word, "").split(", ")[0])
+    forward_count = len(entries)
+    for uk, article in articles("uk-en"):
+        uk = unaccent(uk)
+        if not UK_TERM.fullmatch(uk) or not uk.islower():
+            continue
+        for pos, sense, specialized in blocks(article):
+            if pos not in {"noun", "verb", "adjective", "adverb", "interjection", "phrase"}:
+                continue
+            for candidate in terms(sense, reverse=True):
+                word = key(candidate)
+                if word in entries and entries[word]["source"] == "KOReader en–uk":
+                    continue
+                if (not EN.fullmatch(word) or len(word) < 2 or not candidate.strip().islower()
+                    or (word not in freq and word not in ipa and (word, pos) not in profile)):
+                    continue
+                entry = entries.setdefault(word, {"word": word, "senses": [], "source": "KOReader uk–en (інверт.)",
+                                                  "ipa": ipa.get(word, "").split(", ")[0]})
+                add_sense(entry, pos, [uk], specialized)
+    editorial = json.loads((ROOT / "scripts" / "common_words.json").read_text(encoding="utf-8-sig"))
+    for word, senses in editorial.items():
+        entry = entries.setdefault(word, {"word": word, "ipa": ipa.get(word, "").split(", ")[0]})
+        entry["source"] = "English 25K (редакторський переклад)"
+        entry["senses"] = [{"pos": pos, "translations": terms} for pos, terms in senses.items()]
+        if word in EDITORIAL_IPA:
+            entry["ipa"] = EDITORIAL_IPA[word]
+
+    def frequency(word):
+        direct = freq.get(word)
+        if direct is not None:
+            return direct
+        parts = word.replace("-", " ").split()
+        if len(parts) > 1 and all(part in freq for part in parts):
+            return round(max(0, min(freq[part] for part in parts) - 1.25), 2)
+        return 0
+    for entry in entries.values():
+        word = entry["word"]
+        attested = [profile[word, s["pos"]] for s in entry["senses"] if (word, s["pos"]) in profile]
+        if not attested:
+            attested = [profile[word, p] for p in POS.values() if (word, p) in profile]
+        score = frequency(word)
+        estimated = "A1" if score >= 6.4 else "A2" if score >= 5.9 else "B1" if score >= 5.35 else "B2" if score >= 4.8 else "C1"
+        entry.update(id=f"en:{word}", word="I" if word == "i" else word, frequency=score,
+                     level=min(attested, key=LEVELS.index) if attested else estimated,
+                     estimated=not attested)
+    ordered = sorted(entries.values(), key=lambda e: (-e["frequency"], e["word"]))
+    # Preserve attested curriculum headwords alongside the most frequent modern vocabulary.
+    core = {e["word"] for e in ordered if not e["estimated"]}
+    chosen = core | {e["word"] for e in [e for e in ordered if e["word"] not in core][:max(0, 25000 - len(core))]}
+    selected = [e for e in ordered if e["word"] in chosen]
+    missing = [e for e in selected if not e["ipa"]]
+    if missing:
+        from espeakng_runtime import EspeakRuntime
+        with EspeakRuntime() as engine:
+            for entry, ipa_value in zip(missing, engine.phonemize_many(
+                    [e["word"] for e in missing], voice="en-us"), strict=True):
+                value = " ".join(ipa_value.split())
+                if value:
+                    entry.update(ipa=f"/{value}/", ipaEstimated=True)
+    reordered = rank_meanings(selected, profile, editorial)
+    for rank, entry in enumerate(selected, 1):
+        entry["rank"] = rank
+    assert len({e["id"] for e in selected}) == len(selected)
+    assert all(e["senses"] and all(s["translations"] for s in e["senses"]) for e in selected)
+    return selected, forward_count, len(entries), reordered
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--download", action="store_true", help="Download missing upstream inputs")
+    parser.add_argument("--refresh", action="store_true", help="Replace all upstream inputs")
+    args = parser.parse_args()
+    INPUT.mkdir(parents=True, exist_ok=True)
+    for name, url in SOURCES.items():
+        path = INPUT / name
+        if args.refresh or ((not path.exists() or not path.stat().st_size) and args.download):
+            pending = path.with_suffix(".part")
+            urlretrieve(url, pending)
+            pending.replace(path)
+        if not path.exists() or not path.stat().st_size:
+            parser.error(f"missing {path}; use --download")
+    entries, forward_count, candidates, reordered = build()
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    report = {
+        "words": len(entries),
+        "forwardHeadwordsAfterFilter": forward_count,
+        "uniqueCandidates": candidates,
+        "levels": dict(Counter(e["level"] for e in entries)),
+        "approximateLevels": sum(e["estimated"] for e in entries),
+        "generatedIPA": sum(e.get("ipaEstimated", False) for e in entries),
+        "missingIPA": sum(not e["ipa"] for e in entries),
+        "examples": sum("example" in e for e in entries),
+        "editorialEntries": sum(e["source"].startswith("English 25K") for e in entries),
+        "reorderedEntries": reordered,
+        "sources": {name: {"url": url, "sha256": sha256((INPUT / name).read_bytes()).hexdigest()}
+                    for name, url in SOURCES.items()},
+    }
+    (OUTPUT / "words.json").write_text(json.dumps(entries, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    (OUTPUT / "quality.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({k: v for k, v in report.items() if k != "sources"}, ensure_ascii=False))
+
+if __name__ == "__main__":
+    main()
+
+

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+work/
+playwright-report/
+test-results/
+__pycache__/
+english25k-*.json

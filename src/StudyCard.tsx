@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { dayKey, levelLabel, posLabels, repetitionsToMaster, wordLevel, type Custom, type Direction, type History, type Word } from './model'
+import { dayKey, estimatedLevelLabel, levelLabel, posLabels, repetitionsToMaster, type Custom, type Direction, type History, type Word } from './model'
 import { Icon } from './ui'
 
 export function StudyCard({ word, edit, direction, repetition, mastered, onView, toggleFavorite, answer, speak }: {
@@ -73,7 +73,8 @@ export function StudyCard({ word, edit, direction, repetition, mastered, onView,
     onPointerUp={pointerUp} onPointerCancel={() => { gesture.current = null; setDrag(0) }} onClick={flip}>
     <div className="card-top">
       {english ? <button className="icon-button" aria-label="Озвучити слово" onClick={e => { e.stopPropagation(); speak(word.word) }}><Icon name="speaker"/></button> : <span/>}
-      <span className="card-level">{english ? 'Англійська' : 'Українська'} · {levelLabel(wordLevel(word))}{word.id.startsWith('own:') && word.estimated ? ' ≈' : ''}
+      <span className="card-level" title={word.estimated ? estimatedLevelLabel : undefined}>
+        {english ? 'Англійська' : 'Українська'} · {levelLabel(word)}
         {mastered ? <small>Підтримувальне повторення</small> : repetition && <small>Повторення {repetition} із {repetitionsToMaster}</small>}
       </span>
       <button className={edit?.favorite ? 'icon-button saved' : 'icon-button'} aria-pressed={!!edit?.favorite}

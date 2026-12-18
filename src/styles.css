@@ -70,7 +70,7 @@ select { max-width: 100%; padding: 6px 10px; }
 .levels { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
 .levels button { padding-inline: 2px; color: var(--muted); font-weight: 650; }
 .levels button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
-.levels .unconfirmed-filter { grid-column: 1 / -1; min-height: 32px; font-size: .82rem; }
+.levels .estimated-filter { grid-column: 1 / -1; min-height: 32px; font-size: .82rem; }
 .study-progress { margin: 18px 0 15px; }
 .study-progress > div { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: .86rem; margin-bottom: 7px; }
 .study-progress strong { color: var(--text); font-weight: 650; }
@@ -161,8 +161,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .chart-label { display: flex; justify-content: space-between; }
 .level-progress { display: grid; grid-template-columns: 30px 1fr 105px; align-items: center; gap: 8px; margin: 9px 0; }
 .level-progress small { color: var(--muted); text-align: right; }
-.unconfirmed-progress { grid-template-columns: 1fr 105px; margin-top: 14px; }
-.unconfirmed-progress progress { grid-row: 2; grid-column: 1 / -1; }
+.level-estimates { grid-column: 2 / -1; line-height: 1; }
 .settings-panel label { display: grid; grid-template-columns: 1fr minmax(0, 2.2fr); gap: 8px; align-items: center; margin: 9px 0; }
 .settings-panel p { margin-bottom: 9px; }
 .backup-buttons { display: flex; flex-wrap: wrap; gap: 8px; }

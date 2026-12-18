@@ -29,7 +29,7 @@ test('flip, answer, undo, skip and reload a session', async ({ page }) => {
 
 test('a pre-update backup keeps a replaced word in its review queue and preserves its note', async ({ page }) => {
   const retired: Word[] = JSON.parse(readFileSync('public/data/retired-words.json', 'utf8'))
-  const { id, word: headword } = retired[0]
+  const { id, word: headword, level } = retired.find(word => word.estimated)!
   const time = new Date(Date.now() - 2 * 86_400_000)
   const review = reviewWord(undefined, id, 'en-uk', 'good', time)!
   const note = 'Моя нотатка до перенесеної картки'
@@ -47,14 +47,16 @@ test('a pre-update backup keeps a replaced word in its review queue and preserve
   await page.getByRole('button', { name: /^До повторення/ }).click()
   await expect(page.locator(word)).toHaveText(headword)
   await expect(page.getByRole('button', { name: 'Видалити з обраного' })).toBeVisible()
-  await page.getByRole('button', { name: 'Без підтвердженого рівня', exact: true }).click()
+  await page.getByRole('button', { name: 'Включати орієнтовні рівні', exact: true }).click()
   await expect(page.locator(word)).toBeHidden()
   await page.getByRole('button', { name: 'Словник', exact: true }).click()
   await page.getByRole('searchbox').fill(headword)
   const result = page.getByRole('button', { name: new RegExp(`^${headword} `) })
-  await page.getByLabel('Рівень', { exact: true }).selectOption('C1')
+  await page.getByLabel('Рівень', { exact: true }).selectOption(level === 'C1' ? 'A1' : 'C1')
   await expect(result).toBeHidden()
-  await page.getByLabel('Рівень', { exact: true }).selectOption('unconfirmed')
+  await page.getByLabel('Рівень', { exact: true }).selectOption(level)
+  await expect(result).toContainText(`${level} ≈`)
+  await page.getByLabel('Рівень', { exact: true }).selectOption('estimated')
   await result.click()
   await expect(page.getByLabel('Примітка')).toHaveValue(note)
 })

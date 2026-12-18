@@ -1,11 +1,11 @@
 import { liveQuery } from 'dexie'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { dayKey, db, defaults, includesUnconfirmed, isMastered, matchesLevel, reviewSchedule, reviewWord, selectWords, shuffle, uniqueId,
+import { dayKey, db, defaults, includesEstimated, isMastered, matchesLevel, reviewSchedule, reviewWord, selectWords, shuffle, uniqueId,
   type Custom, type Direction, type History, type Preferences, type Review, type Session, type Word } from './model'
 
 const signature = (p: Preferences) => JSON.stringify([
   p.levels, p.mode, p.order, p.direction,
-  ...(includesUnconfirmed(p) === includesUnconfirmed({ ...p, includeUnconfirmed: undefined }) ? [] : [p.includeUnconfirmed]),
+  ...(includesEstimated(p) === includesEstimated({ ...p, includeUnconfirmed: undefined }) ? [] : [p.includeUnconfirmed]),
 ])
 function newSession(p: Preferences): Session {
   return { id: 'session', signature: signature(p), seed: crypto.getRandomValues(new Uint32Array(1))[0], completed: [] }
@@ -122,7 +122,7 @@ export function useStudy(notify: (value: string) => void) {
   async function changePreferences(part: Partial<Preferences>) {
     if (busy.current) return
     busy.current = true
-    const next = { ...prefs, includeUnconfirmed: includesUnconfirmed(prefs), ...part }
+    const next = { ...prefs, includeUnconfirmed: includesEstimated(prefs), ...part }
     const newRound = signature(next) !== session.signature
     const round = newRound ? newSession(next) : session
     try {

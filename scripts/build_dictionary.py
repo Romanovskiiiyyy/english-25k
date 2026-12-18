@@ -7,8 +7,10 @@ from hashlib import sha256
 from html import unescape
 import io
 import json
+from math import log10
 from pathlib import Path
 import re
+from statistics import median
 import struct
 import unicodedata
 from urllib.request import urlretrieve
@@ -43,8 +45,18 @@ UK_TERM = re.compile(r"[а-щьюяєіїґ]+(?:[ '’-][а-щьюяєіїґ]+){
 OBSOLETE = re.compile(r"\b(?:archaic|obsolete|dated|historical|misspelling|eye dialect|nonstandard)\b", re.I)
 INFLECTION = re.compile(r"\b(?:plural of|participle of|tense of|inflection of|third-person singular of|comparative of|superlative of)\b", re.I)
 SPECIALIZED = re.compile(r"\b(?:dialectal|rare|technical|shoemaking|heraldry|zoology|botany|taxonomy|law|medicine|chemistry|military|nautical|geometry|phonetics)\b", re.I)
+RESTRICTED = re.compile(r"\b(?:offensive|vulgar|taboo|derogatory|slang|idiomatic)\b", re.I)
 UK_TOKENS = re.compile(r"[а-щьюяєіїґ]+(?:'[а-щьюяєіїґ]+)?")
 EDITORIAL_IPA = {"use": "/juːz/", "lead": "/liːd/"}
+PROFILE_POS = {
+    "be-verb": "verb", "do-verb": "verb", "have-verb": "verb", "modal auxiliary": "verb",
+    "number": "numeral", "infinitive-to": "particle", "vern": "verb",
+}
+# Cambridge Dictionary, keyed to the specific meaning shown first on the card.
+SENSE_LEVELS = {
+    ("last", "adjective", "останній"): "A2",
+    ("minutes", "noun", "хвилини"): "A1",
+}
 
 def clean(text):
     return " ".join(unescape(re.sub(r"<[^>]+>", "", text)).split())
@@ -113,7 +125,8 @@ def profiles():
                     word = key(variant)
                     level = row["CEFR"].strip()
                     if word and level in LEVELS:
-                        levels.setdefault((word, row["pos"].strip()), level)
+                        pos = row["pos"].strip()
+                        levels.setdefault((word, PROFILE_POS.get(pos, pos)), level)
     return levels, cefr_j_groups
 
 
@@ -140,12 +153,60 @@ def cefr_additions(profile):
             senses[POS[pos + "."]] = terms
         translations[word] = senses
         spelling[word] = display
-    return translations, spelling, {word: lower_levels[word] for word in spelling}
+    return translations, spelling
 
 def corpus():
     with gzip.open(INPUT / "freq.gz") as src:
         bins = msgpack.unpack(src, raw=False)
     return {word: i / 100 for i, group in zip(range(900, -1, -1), bins[1:]) for word in group}
+
+
+def match_level(entry, profile):
+    word = entry["id"][3:]
+    primary = entry["senses"][0]
+    pos, term = primary["pos"], primary["translations"][0]
+    direct = SENSE_LEVELS.get((word, pos, term))
+    # CEFR-J classifies the article as a determiner. The displayed meaning is still the article.
+    profile_pos = "determiner" if pos == "article" else pos
+    return direct or profile.get((word, profile_pos))
+
+
+def fit_level_estimator(entries, profile, evidence_by_id):
+    """Calibrate frequency against directly matched headwords with the same primary part of speech."""
+    groups = defaultdict(list)
+    for entry in entries:
+        level = match_level(entry, profile)
+        if level and entry["frequency"] > 0 and evidence_by_id.get(entry["id"], (0, 0))[1] == 0:
+            groups[None, level].append(entry["frequency"])
+            groups[entry["senses"][0]["pos"], level].append(entry["frequency"])
+
+    centers = {}
+    for pos in {None, *(entry["senses"][0]["pos"] for entry in entries)}:
+        previous = float("inf")
+        levels = []
+        for level in LEVELS:
+            samples = groups[pos, level]
+            if len(samples) < 20:
+                samples = groups[None, level]
+            center = min(median(samples), previous - 0.1)
+            levels.append(center)
+            previous = center
+        centers[pos] = levels
+
+    def estimate(entry, evidence):
+        adjustment, minimum = evidence
+        primary = entry["senses"][0]
+        distribution = centers.get(primary["pos"], centers[None])
+        score = entry["frequency"] + adjustment
+        index = min(range(len(LEVELS)), key=lambda i: abs(score - distribution[i]))
+        return LEVELS[max(minimum, index)]
+
+    return estimate
+
+
+def grade(entry, profile, estimate, evidence=(0, 0)):
+    level = match_level(entry, profile) if evidence[1] == 0 else None
+    entry.update(level=level or estimate(entry, evidence), estimated=level is None)
 
 def rank_meanings(entries, profile, editorial, wordnet):
     """Use learner levels and aligned usage as ranking signals, keeping editorial order where supplied."""
@@ -199,12 +260,14 @@ def rank_meanings(entries, profile, editorial, wordnet):
     reordered = 0
     added = 0
     evidence = Counter()
+    primary_usage = {}
     for entry in entries:
         word = key(entry["word"])
         senses = entry["senses"]
         general = entry.pop("_general", set())
         reverse = entry.pop("_reverse", set())
         definitions = entry.pop("_glosses", {})
+        restricted = entry.pop("_restricted", set())
         original = [(sense["pos"], tuple(sense["translations"])) for sense in senses]
         known = {(pos, key(term)) for pos, terms in original for term in terms}
         if word not in editorial:
@@ -242,6 +305,14 @@ def rank_meanings(entries, profile, editorial, wordnet):
         reordered += original != [(sense["pos"], tuple(sense["translations"])) for sense in senses]
         primary = senses[0]
         pos, term = primary["pos"], primary["translations"][0]
+        if word not in editorial:
+            aligned = [max(counts[word, s["pos"], t] for t in s["translations"]) for s in senses]
+            counts_by_pos = sum(aligned)
+            # When usage evidence indicates several parts of speech, use the share for the displayed one.
+            adjustment = log10((aligned[0] + 1) / (counts_by_pos + 1)) if counts_by_pos >= 6 else 0
+            lexicon_says_specialized = bool(definitions.get((pos, term))) and (pos, term) not in general
+            minimum = 4 if lexicon_says_specialized else 3 if (pos, term) in restricted else 0
+            primary_usage[entry["id"]] = (adjustment, minimum)
         if word in editorial:
             basis = "editorial"
         elif counts[word, pos, term] >= 2:
@@ -260,7 +331,7 @@ def rank_meanings(entries, profile, editorial, wordnet):
         for sense in senses:
             del sense["translations"][15:]
     return {"reorderedEntries": reordered, "additionalTranslations": added, "primaryEvidence": dict(evidence),
-            "needsMeaningReview": sum(e.get("primaryUncertain", False) for e in entries)}
+            "needsMeaningReview": sum(e.get("primaryUncertain", False) for e in entries)}, primary_usage
 
 def build():
     profile, cefr_j_groups = profiles()
@@ -276,6 +347,9 @@ def build():
         for pos, sense, specialized in blocks(article):
             values = [unaccent(t.strip()) for t in terms(sense) if UK.search(t)]
             add_sense(senses, pos, values, specialized)
+            qualifiers = " ".join(clean(value) for value in re.findall(r"<i[^>]*>(.*?)</i>", sense))
+            if RESTRICTED.search(qualifiers):
+                senses.setdefault("_restricted", set()).update((pos, value) for value in values)
             for value in values:
                 gloss = clean(sense).partition("—")[2]
                 if gloss:
@@ -306,7 +380,7 @@ def build():
                                                   "ipa": ipa.get(word, "").split(", ")[0]})
                 add_sense(entry, pos, [uk], specialized)
     editorial = json.loads((ROOT / "scripts" / "common_words.json").read_text(encoding="utf-8-sig"))
-    additions, spelling, added_levels = cefr_additions(profile)
+    additions, spelling = cefr_additions(profile)
     editorial.update(additions)
     for word, senses in editorial.items():
         entry = entries.setdefault(word, {"word": word, "ipa": ipa.get(word, "").split(", ")[0]})
@@ -323,18 +397,14 @@ def build():
         if len(parts) > 1 and all(part in freq for part in parts):
             return round(max(0, min(freq[part] for part in parts) - 1.25), 2)
         return 0
+    attested_words = {word for word, _ in profile}
     for entry in entries.values():
         word = entry["word"]
-        attested = [profile[word, s["pos"]] for s in entry["senses"] if (word, s["pos"]) in profile]
-        if not attested:
-            attested = [profile[word, p] for p in POS.values() if (word, p) in profile]
         score = frequency(word)
-        level = added_levels.get(word) or (min(attested, key=LEVELS.index) if attested else "unconfirmed")
-        entry.update(id=f"en:{word}", word=spelling.get(word, "I" if word == "i" else word), frequency=score,
-                     level=level, estimated=level == "unconfirmed")
+        entry.update(id=f"en:{word}", word=spelling.get(word, "I" if word == "i" else word), frequency=score)
     ordered = sorted(entries.values(), key=lambda e: (-e["frequency"], e["word"]))
     # Preserve attested curriculum headwords alongside the most frequent modern vocabulary.
-    core = {e["word"] for e in ordered if not e["estimated"]}
+    core = {e["word"] for e in ordered if e["id"][3:] in attested_words}
     chosen = core | {e["word"] for e in [e for e in ordered if e["word"] not in core][:max(0, 25000 - len(core))]}
     selected = [e for e in ordered if e["word"] in chosen]
     missing = [e for e in selected if not e["ipa"]]
@@ -347,15 +417,17 @@ def build():
                 if value:
                     entry.update(ipa=f"/{value}/", ipaEstimated=True)
     wordnet = WordNetEvidence(INPUT / "wordnet.zip", {key(e["word"]) for e in selected})
-    audit = rank_meanings(selected, profile, editorial, wordnet)
+    audit, usage = rank_meanings(selected, profile, editorial, wordnet)
+    estimate = fit_level_estimator(selected, profile, usage)
     for rank, entry in enumerate(selected, 1):
         entry["rank"] = rank
+        grade(entry, profile, estimate, usage.get(entry["id"], (0, 0)))
     assert len({e["id"] for e in selected}) == len(selected)
     assert all(e["senses"] and all(s["translations"] for s in e["senses"]) for e in selected)
     present = {entry["id"][3:] for entry in selected}
     coverage = {"headwordGroups": len(cefr_j_groups), "missingHeadwordGroups": sum(
         not present.intersection(variants) for variants in cefr_j_groups), "editorialAdditions": len(additions)}
-    return selected, forward_count, len(entries), audit, coverage
+    return selected, forward_count, len(entries), audit, coverage, profile, estimate
 
 def main():
     parser = argparse.ArgumentParser()
@@ -372,14 +444,15 @@ def main():
             pending.replace(path)
         if not path.exists() or not path.stat().st_size:
             parser.error(f"missing {path}; use --download")
-    entries, forward_count, candidates, audit, coverage = build()
+    entries, forward_count, candidates, audit, coverage, profile, estimate = build()
     OUTPUT.mkdir(parents=True, exist_ok=True)
     report = {
         "words": len(entries),
         "forwardHeadwordsAfterFilter": forward_count,
         "uniqueCandidates": candidates,
         "levels": dict(Counter(e["level"] for e in entries)),
-        "unconfirmedLevels": sum(e["estimated"] for e in entries),
+        "estimatedLevels": dict(Counter(e["level"] for e in entries if e["estimated"])),
+        "matchedPrimaryLevels": dict(Counter(e["level"] for e in entries if not e["estimated"])),
         "cefrJ": coverage,
         "generatedIPA": sum(e.get("ipaEstimated", False) for e in entries),
         "missingIPA": sum(not e["ipa"] for e in entries),
@@ -392,15 +465,16 @@ def main():
     with ZipFile(INPUT / "wordnet.zip") as archive:
         (OUTPUT / "WORDNET-LICENSE.txt").write_bytes(archive.read("wordnet/LICENSE"))
     words_path = OUTPUT / "words.json"
+    archive_path = OUTPUT / "retired-words.json"
+    archived = json.loads(archive_path.read_text(encoding="utf-8")) if archive_path.exists() else []
     if args.archive_replaced:
-        archive_path = OUTPUT / "retired-words.json"
         present = {entry["id"] for entry in entries}
-        archived = json.loads(archive_path.read_text(encoding="utf-8")) if archive_path.exists() else []
         previous = json.loads(words_path.read_text(encoding="utf-8"))
-        archived = {entry["id"]: entry for entry in [*archived, *previous] if entry["id"] not in present}
-        for entry in archived.values():
-            entry.update(level="unconfirmed", estimated=True, retired=True)
-        archive_path.write_text(json.dumps(list(archived.values()), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        archived = list({entry["id"]: entry for entry in [*archived, *previous] if entry["id"] not in present}.values())
+    for entry in archived:
+        grade(entry, profile, estimate)
+        entry["retired"] = True
+    archive_path.write_text(json.dumps(archived, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     words_path.write_text(json.dumps(entries, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (OUTPUT / "quality.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "sources"}, ensure_ascii=False))

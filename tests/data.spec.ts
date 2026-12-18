@@ -1,14 +1,15 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
-import { isDue, isMastered, reviewSchedule, reviewWord, status, unconfirmedLevel, wordLevels, type Word } from '../src/model'
+import { isDue, isMastered, levels, reviewSchedule, reviewWord, status, type Word } from '../src/model'
 
 test('25,000 unique entries, ordered frequency, Ukrainian translations, IPA and all levels', () => {
   const words: Word[] = JSON.parse(readFileSync('public/data/words.json', 'utf8'))
   expect(words).toHaveLength(25_000)
   expect(new Set(words.map(word => word.id)).size).toBe(words.length)
   expect(new Set(words.map(word => word.word.toLowerCase())).size).toBe(words.length)
-  expect(new Set(words.map(word => word.level))).toEqual(new Set(wordLevels))
-  expect(words.every(word => word.estimated === (word.level === unconfirmedLevel))).toBe(true)
+  expect(new Set(words.map(word => word.level))).toEqual(new Set(levels))
+  expect(words.some(word => word.estimated)).toBe(true)
+  expect(words.some(word => !word.estimated)).toBe(true)
   expect(words.every((word, i) => word.rank === i + 1 && word.frequency <= (words[i - 1]?.frequency ?? Infinity)
     && word.ipa && word.senses.length && word.senses.every(s => s.translations.length
       && s.translations.every(t => /[а-щьюяєіїґ]/i.test(t))))).toBe(true)
@@ -22,15 +23,18 @@ test('CEFR-J adds common translations and keeps retired cards outside the active
   for (const [headword, level, term] of [
     ['beside', 'A1', 'поруч із'], ['communicate', 'A2', 'спілкуватися'],
     ['awful', 'A2', 'жахливий'], ['accomplish', 'B1', 'виконувати'],
+    ['last', 'A2', 'останній'], ['minutes', 'A1', 'хвилини'],
+    ['two', 'A1', 'два'],
   ]) {
     const word = byId.get('en:' + headword)!
     expect(word.level).toBe(level)
+    expect(word.estimated).toBe(false)
     expect(word.senses[0].translations[0]).toBe(term)
     expect(word.senses[0].translations.length).toBeGreaterThan(1)
   }
   expect(report.cefrJ.missingHeadwordGroups).toBe(0)
   expect(archive.length).toBeGreaterThan(0)
-  expect(archive.every(word => word.retired && word.level === unconfirmedLevel && !byId.has(word.id))).toBe(true)
+  expect(archive.every(word => word.retired && levels.includes(word.level) && !byId.has(word.id))).toBe(true)
 })
 
 

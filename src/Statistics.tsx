@@ -1,4 +1,4 @@
-import { dayKey, isDue, isMastered, levelLabel, status, unconfirmedLevel, wordLevel, wordLevels, type History, type Review, type Word } from './model'
+import { dayKey, isDue, isMastered, levels, status, type History, type Review, type Word } from './model'
 import { number } from './ui'
 
 export function Statistics({ words, retained, reviews, history, viewedToday }: {
@@ -60,12 +60,15 @@ export function Statistics({ words, retained, reviews, history, viewedToday }: {
     </section>
     <section className="panel"><h3>Прогрес за рівнями</h3>
       <p className="muted">Засвоєно {words.length ? (catalogMastered.length / words.length * 100).toLocaleString('uk-UA', { maximumFractionDigits: 2 }) : 0}% словника</p>
-      {wordLevels.map(level => {
-        const total = words.filter(w => wordLevel(w) === level).length
-        const count = catalogMastered.filter(w => wordLevel(w) === level).length
-        return <div className={level === unconfirmedLevel ? 'level-progress unconfirmed-progress' : 'level-progress'} key={level}>
-          <span>{levelLabel(level)}</span><progress aria-label={levelLabel(level)} value={count} max={Math.max(1, total)}/>
-          <small>{number(count)} / {number(total)}</small></div>
+      {levels.map(level => {
+        const group = words.filter(word => word.level === level)
+        const estimateCount = group.filter(word => word.estimated).length
+        const count = catalogMastered.filter(word => word.level === level).length
+        return <div className="level-progress" key={level}>
+          <span>{level}</span><progress aria-label={level} value={count} max={Math.max(1, group.length)}/>
+          <small>{number(count)} / {number(group.length)}</small>
+          {!!estimateCount && <small className="level-estimates">З них орієнтовних {number(estimateCount)}</small>}
+        </div>
       })}
       {!!retained.length && <p className="muted">Картки з попереднього словника {number(retained.length)}</p>}
     </section>

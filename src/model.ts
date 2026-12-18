@@ -3,10 +3,7 @@ import { createEmptyCard, fsrs, Rating, type Card } from 'ts-fsrs'
 
 export const levels = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const
 export type Level = typeof levels[number]
-export const unconfirmedLevel = 'unconfirmed'
-export const unconfirmedLabel = 'Без підтвердженого рівня'
-export const wordLevels = [...levels, unconfirmedLevel] as const
-export type WordLevel = typeof wordLevels[number]
+export const estimatedLevelLabel = 'Орієнтовний рівень'
 export type Direction = 'en-uk' | 'uk-en'
 export type StudyDirection = Direction | 'mixed'
 export const modeLabels = {
@@ -16,7 +13,7 @@ export const modeLabels = {
 export type Mode = keyof typeof modeLabels
 export interface Sense { pos: string; translations: string[] }
 export interface Word {
-  id: string; word: string; ipa: string; level: WordLevel; estimated: boolean;
+  id: string; word: string; ipa: string; level: Level; estimated: boolean;
   senses: Sense[]; frequency: number; rank: number; source: string;
   ipaEstimated?: boolean;
   primaryUncertain?: boolean;
@@ -51,21 +48,17 @@ export const defaults: Preferences = {
   direction: 'en-uk', theme: 'dark',
 }
 
-export function wordLevel(word: Word): WordLevel {
-  return word.estimated && !word.id.startsWith('own:') ? unconfirmedLevel : word.level
+export function levelLabel(word: Word) {
+  return word.level + (word.estimated ? ' ≈' : '')
 }
 
-export function levelLabel(level: WordLevel) {
-  return level === unconfirmedLevel ? unconfirmedLabel : level
-}
-
-export function includesUnconfirmed(prefs: Preferences) {
+export function includesEstimated(prefs: Preferences) {
   return prefs.includeUnconfirmed ?? levels.every(level => prefs.levels.includes(level))
 }
 
 export function matchesLevel(word: Word, prefs: Preferences) {
-  const level = wordLevel(word)
-  return level === unconfirmedLevel ? includesUnconfirmed(prefs) : prefs.levels.includes(level)
+  if (!prefs.levels.length) return word.estimated && includesEstimated(prefs)
+  return prefs.levels.includes(word.level) && (!word.estimated || includesEstimated(prefs))
 }
 export const posLabels: Record<string, string> = {
   noun: 'іменник', verb: 'дієслово', adjective: 'прикметник', adverb: 'прислівник',
@@ -230,7 +223,7 @@ export async function restoreBackup(contents: string) {
     && (c.favorite === undefined || typeof c.favorite === 'boolean')
     && (c.note === undefined || string(c.note)) && (c.translation === undefined || string(c.translation))
     && (!c.word || (c.id.startsWith('own:') && c.word.id === c.id && string(c.word.word)
-      && string(c.word.ipa) && includes(c.word.level, [...wordLevels]) && finite(c.word.rank)
+      && string(c.word.ipa) && includes(c.word.level, [...levels]) && finite(c.word.rank)
       && finite(c.word.frequency) && typeof c.word.estimated === 'boolean' && string(c.word.source)
       && Array.isArray(c.word.senses) && c.word.senses.length > 0
       && c.word.senses.every(s => s && string(s.pos) && Array.isArray(s.translations)

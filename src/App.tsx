@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Dictionary, EditWord } from './Dictionary'
-import { includesUnconfirmed, levels, modeLabels, repetitionsToMaster, reviewSchedule, unconfirmedLabel, type Mode, type Word } from './model'
+import { includesEstimated, levels, modeLabels, repetitionsToMaster, reviewSchedule, type Mode, type Word } from './model'
 import { PlacementTest } from './PlacementTest'
 import { Settings } from './Settings'
 import { Statistics } from './Statistics'
@@ -60,7 +60,7 @@ export function App() {
   })
 
   const { current, prefs, session } = s
-  const extraLevelSelected = includesUnconfirmed(prefs)
+  const estimatedSelected = includesEstimated(prefs)
   const schedule = current ? reviewSchedule(s.reviews.get(current.id)) : undefined
   const isSecondary = secondaryModes.some(mode => mode === prefs.mode)
   function changeMode(mode: Mode) {
@@ -108,13 +108,13 @@ export function App() {
             <button key={level} aria-pressed={prefs.levels.includes(level)} onClick={() => {
               const chosen = prefs.levels.includes(level)
               const next = chosen ? prefs.levels.filter(l => l !== level) : levels.filter(l => l === level || prefs.levels.includes(l))
-              if (next.length || extraLevelSelected) void s.changePreferences({ levels: next })
+              if (next.length) void s.changePreferences({ levels: next })
               else setNotice('Виберіть щонайменше одну групу слів.')
             }}>{level}</button>)}
-            <button className="unconfirmed-filter" aria-pressed={extraLevelSelected} onClick={() => {
-              if (!extraLevelSelected || prefs.levels.length) void s.changePreferences({ includeUnconfirmed: !extraLevelSelected })
-              else setNotice('Виберіть щонайменше одну групу слів.')
-            }}>{unconfirmedLabel}</button>
+            <button className="estimated-filter" aria-pressed={estimatedSelected} onClick={() => {
+              const selected = prefs.levels.length ? prefs.levels : [...levels]
+              void s.changePreferences({ levels: selected, includeUnconfirmed: !estimatedSelected })
+            }}>Включати орієнтовні рівні</button>
           </div>
           {prefs.mode === 'assessment' && <div className="assessment-help">
             <p>Відмічайте знайомі й незнайомі слова. Картки з відповіддю збережуться у прогресі, і відбір продовжиться з наступного слова.</p>

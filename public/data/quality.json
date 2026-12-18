@@ -3,15 +3,29 @@
   "forwardHeadwordsAfterFilter": 20672,
   "uniqueCandidates": 27099,
   "levels": {
-    "A1": 1015,
-    "unconfirmed": 17207,
-    "A2": 1249,
-    "B2": 2453,
-    "B1": 2135,
-    "C1": 540,
-    "C2": 401
+    "A1": 1244,
+    "A2": 1631,
+    "B2": 4087,
+    "B1": 2951,
+    "C1": 2814,
+    "C2": 12273
   },
-  "unconfirmedLevels": 17207,
+  "estimatedLevels": {
+    "A1": 225,
+    "B2": 1733,
+    "A2": 397,
+    "C1": 2291,
+    "B1": 849,
+    "C2": 11891
+  },
+  "matchedPrimaryLevels": {
+    "A1": 1019,
+    "A2": 1234,
+    "B2": 2354,
+    "B1": 2102,
+    "C1": 523,
+    "C2": 382
+  },
   "cefrJ": {
     "headwordGroups": 6863,
     "missingHeadwordGroups": 0,

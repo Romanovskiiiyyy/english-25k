@@ -74,7 +74,7 @@ export function App() {
     <main className={view === 'study' ? 'main-content study' : 'main-content'}>
       {!s.ready ? <div className="empty" role={s.problem ? 'alert' : 'status'}>{s.problem || 'Завантаження словника…'}
         {s.problem && <button onClick={() => window.location.reload()}>Спробувати ще раз</button>}</div> : <>
-        {view === 'study' && checkingLevel && <PlacementTest words={s.words} custom={s.custom}
+        {view === 'study' && checkingLevel && <PlacementTest words={s.words}
           exit={() => setCheckingLevel(false)}
           applyLevel={async level => {
             await s.changePreferences({ mode: 'new', levels: [level] })

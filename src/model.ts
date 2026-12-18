@@ -36,7 +36,9 @@ export interface Preferences {
 export interface Session {
   id: 'session'; signature: string; seed: number; completed: string[];
 }
-export interface Placement { id: 'placement'; wordIds: string[]; answers: boolean[] }
+export const placementWordsPerLevel = 12
+export const placementSize = levels.length * placementWordsPerLevel
+export interface Placement { id: 'placement'; version?: 2; wordIds: string[]; answers: boolean[] }
 export interface WordView { day: string; wordId: string }
 export const defaults: Preferences = {
   id: 'preferences', levels: [...levels], mode: 'new', order: 'frequency',
@@ -219,11 +221,15 @@ export async function restoreBackup(contents: string) {
   required(data.sessions.length <= 1 && data.sessions.every((s: Session) =>
     s && s.id === 'session' && string(s.signature) && finite(s.seed)
     && Array.isArray(s.completed) && s.completed.every(validId)))
-  required(data.placement === undefined || (data.placement?.id === 'placement'
-    && Array.isArray(data.placement.wordIds) && data.placement.wordIds.length === 48
-    && new Set(data.placement.wordIds).size === 48 && data.placement.wordIds.every(validId)
-    && Array.isArray(data.placement.answers) && data.placement.answers.length <= 48
-    && data.placement.answers.every((answer: unknown) => typeof answer === 'boolean')))
+  if (data.placement !== undefined) {
+    const placement = data.placement
+    const count = placement?.version === 2 ? placementSize : 48
+    required(placement?.id === 'placement' && (placement.version === undefined || placement.version === 2)
+      && Array.isArray(placement.wordIds) && placement.wordIds.length === count
+      && new Set(placement.wordIds).size === count && placement.wordIds.every(validId)
+      && Array.isArray(placement.answers) && placement.answers.length <= count
+      && placement.answers.every((answer: unknown) => typeof answer === 'boolean'))
+  }
   const wordViews = data.wordViews ?? []
   required(Array.isArray(wordViews) && wordViews.every((view: WordView) =>
     view && /^\d{4}-\d{2}-\d{2}$/.test(view.day) && validId(view.wordId)))

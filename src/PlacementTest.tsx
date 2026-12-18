@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { db, translation, type Custom, type Level, type Placement, type Word } from './model'
-import { chooseLevelWords, passingScore, sampleSize, summarizeLevelWords } from './levelCheck'
+import { db, placementSize, placementWordsPerLevel, translation, type Level, type Placement, type Word } from './model'
+import { chooseLevelWords, passingScore, summarizeLevelWords } from './levelCheck'
 import { Icon } from './ui'
 
-export function PlacementTest({ words, custom, exit, applyLevel }: {
-  words: Word[]; custom: Map<string, Custom>; exit: () => void; applyLevel: (level: Level) => Promise<void>;
+export function PlacementTest({ words, exit, applyLevel }: {
+  words: Word[]; exit: () => void; applyLevel: (level: Level) => Promise<void>;
 }) {
   const [test, setTest] = useState<Placement>()
   const [loading, setLoading] = useState(true)
@@ -17,7 +17,7 @@ export function PlacementTest({ words, custom, exit, applyLevel }: {
     const found = byId.get(id)
     return found ? [found] : []
   }) ?? [], [test, byId])
-  const invalid = test && sample.length !== test.wordIds.length
+  const invalid = test && (test.version !== 2 || sample.length !== placementSize)
   const complete = Boolean(test && !invalid && test.answers.length === sample.length)
   const word = test && !invalid ? sample[test.answers.length] : undefined
   useEffect(() => {
@@ -45,12 +45,12 @@ export function PlacementTest({ words, custom, exit, applyLevel }: {
 
   function start() {
     const seed = crypto.getRandomValues(new Uint32Array(1))[0]
-    const selected = chooseLevelWords(words, seed)
-    if (selected.length !== sampleSize * 6) {
+    const selected = chooseLevelWords(words, seed, test?.wordIds)
+    if (selected.length !== placementSize) {
       setMessage('У словнику бракує слів із підтвердженим рівнем для цієї перевірки.')
       return
     }
-    void persist({ id: 'placement', wordIds: selected.map(w => w.id), answers: [] })
+    void persist({ id: 'placement', version: 2, wordIds: selected.map(w => w.id), answers: [] })
   }
 
   const progress = test?.answers.length ?? 0
@@ -63,17 +63,22 @@ export function PlacementTest({ words, custom, exit, applyLevel }: {
       <button className="small-action" onClick={exit}>До навчання</button></div>
     {message && <p role="alert">{message}</p>}
     {loading ? <p role="status">Завантаження…</p> : !test || invalid ? <section className="panel">
-      <h3>З якого рівня почати?</h3>
-      <p>48 слів від A1 до C2, по 8 на рівень. Спробуйте згадати основне значення, відкрийте переклад і оцініть себе.</p>
-      <p className="muted">Результат підкаже рівень для карток. Перевірка охоплює розпізнавання слів англійською.</p>
+      <h3>З яких слів почати?</h3>
+      <p>{placementSize} випадкових слів від A1 до C2, по {placementWordsPerLevel} на рівень. Слова вибираються з різних частин словника.</p>
+      <p>Назвіть переклад перед підказкою. Якщо слово лише здається знайомим або значення довелося вгадувати, оберіть «Не згадав».</p>
+      <p className="muted">Результат показує, скільки слів із цієї вибірки ви згадали. Це підказка для карток, а не оцінка рівня англійської чи розміру словникового запасу.</p>
+      {invalid && <p className="muted">Перевірку оновлено. Почніть нову вибірку.</p>}
       <button className="primary" onClick={start}>Почати перевірку</button>
     </section> : complete ? (() => {
       const { scores, recommended } = summarizeLevelWords(sample, test.answers)
       return <>
         <section className="panel">
-          <h3>Почніть із {recommended}</h3>
-          <p>Згадано {test.answers.filter(Boolean).length} із {sample.length} слів. Орієнтир — перший рівень, де згадано менше ніж {passingScore} із {sampleSize}.</p>
-          <button className="primary" onClick={() => void applyLevel(recommended)}>Вчити {recommended}</button>
+          <h3>Згадано {test.answers.filter(Boolean).length} із {sample.length} слів</h3>
+          {recommended ? <>
+            <p>Для тренування пропонуємо картки {recommended}. Це перша група, де ви згадали менше ніж {passingScore} із {placementWordsPerLevel} слів.</p>
+            <button className="primary" onClick={() => void applyLevel(recommended)}>Відкрити картки {recommended}</button>
+          </> : <p>У кожній групі ви згадали щонайменше {passingScore} із {placementWordsPerLevel} слів. Можете спробувати іншу вибірку.</p>}
+          <p className="muted">Результат стосується лише цієї вибірки слів.</p>
         </section>
         <section className="panel">
           <h3>Результат за рівнями</h3>
@@ -90,8 +95,8 @@ export function PlacementTest({ words, custom, exit, applyLevel }: {
       <article className="flashcard placement-card">
         <div className="card-content" key={word.id}>
           <div className="word placement-word" tabIndex={-1}>{word.word}</div>
-          {shown && <div className="placement-translation">{translation(word, custom.get(word.id))}</div>}
-          {shown && <p className="muted">Ви згадали це значення?</p>}
+          {shown && <div className="placement-translation">{translation(word)}</div>}
+          {shown && <p className="muted">Ви згадали це значення до підказки?</p>}
         </div>
         {!shown && <button className="flip-button" onClick={() => setShown(true)}>
           <Icon name="rotate"/>Показати переклад

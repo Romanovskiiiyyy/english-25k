@@ -15,6 +15,7 @@ from urllib.request import urlretrieve
 from zipfile import ZipFile
 
 import msgpack
+from wordnet_evidence import WordNetEvidence
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUT = ROOT / "work" / "sources"
@@ -27,6 +28,7 @@ SOURCES = {
     "freq.gz": "https://raw.githubusercontent.com/rspeer/wordfreq/master/wordfreq/data/large_en.msgpack.gz",
     "ipa.txt": "https://raw.githubusercontent.com/open-dict-data/ipa-dict/master/data/en_US.txt",
     "tatoeba.tsv": "https://www.manythings.org/anki/ukr-eng.zip",
+    "wordnet.zip": "https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/wordnet.zip",
 }
 LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
 POS = {
@@ -94,9 +96,9 @@ def add_sense(entry, pos, values, specialized=False):
         entry.setdefault("_general", set()).update((pos, value) for value in values)
     existing = next((item for item in entry["senses"] if item["pos"] == pos), None)
     if existing is None:
-        entry["senses"].append({"pos": pos, "translations": values[:10]})
+        entry["senses"].append({"pos": pos, "translations": values})
     else:
-        existing["translations"] = list(dict.fromkeys(existing["translations"] + values))[:10]
+        existing["translations"] = list(dict.fromkeys(existing["translations"] + values))
 
 def profiles():
     levels = {}
@@ -115,7 +117,7 @@ def corpus():
         bins = msgpack.unpack(src, raw=False)
     return {word: i / 100 for i, group in zip(range(900, -1, -1), bins[1:]) for word in group}
 
-def rank_meanings(entries, profile, editorial):
+def rank_meanings(entries, profile, editorial, wordnet):
     """Use learner levels and aligned usage as ranking signals, keeping editorial order where supplied."""
     by_token = {}
     for entry in entries:
@@ -123,15 +125,18 @@ def rank_meanings(entries, profile, editorial):
         if " " in word:
             continue
         index = defaultdict(list)
-        for sense in entry["senses"]:
-            for term in sense["translations"]:
-                tokens = tuple(UK_TOKENS.findall(key(term)))
-                # Longer parenthetical glosses rarely occur verbatim in corpus examples.
-                if tokens and len(tokens) <= 4 and key(term) == " ".join(tokens):
-                    index[tokens].append((sense["pos"], term))
+        pairs = {(sense["pos"], term) for sense in entry["senses"] for term in sense["translations"]}
+        pairs.update(entry.get("_reverse", ()))
+        for pos, term in pairs:
+            tokens = tuple(UK_TOKENS.findall(key(term)))
+            # Longer parenthetical glosses rarely occur verbatim in corpus examples.
+            if tokens and len(tokens) <= 4 and key(term) == " ".join(tokens):
+                index[tokens].append((pos, term))
         if index:
             by_token[word] = index
+    indexed_phrases = {phrase for index in by_token.values() for phrase in index}
     counts = Counter()
+    term_totals = Counter()
     examples = {}
     seen_sentences = set()
     with ZipFile(INPUT / "tatoeba.tsv") as archive:
@@ -143,6 +148,7 @@ def rank_meanings(entries, profile, editorial):
             uk_tokens = UK_TOKENS.findall(key(uk))
             phrases = {tuple(uk_tokens[i:i + size]) for i in range(len(uk_tokens))
                        for size in range(1, min(4, len(uk_tokens) - i) + 1)}
+            term_totals.update(phrases & indexed_phrases)
             for word in set(en_tokens):
                 index = by_token.get(word)
                 if not index:
@@ -161,33 +167,70 @@ def rank_meanings(entries, profile, editorial):
                             counts[word, pos, term] += 1
 
     reordered = 0
+    added = 0
+    evidence = Counter()
     for entry in entries:
         word = key(entry["word"])
         senses = entry["senses"]
         general = entry.pop("_general", set())
+        reverse = entry.pop("_reverse", set())
+        definitions = entry.pop("_glosses", {})
         original = [(sense["pos"], tuple(sense["translations"])) for sense in senses]
+        known = {(pos, key(term)) for pos, terms in original for term in terms}
         if word not in editorial:
+            supplemental = []
+            for pos, term in reverse:
+                count = counts[word, pos, term]
+                total = term_totals[tuple(UK_TOKENS.findall(key(term)))]
+                if (pos, key(term)) not in known and count >= 4 and total and count / total >= 0.22:
+                    supplemental.append((count / total, count, pos, term))
+            for _, _, pos, term in sorted(supplemental, reverse=True)[:3]:
+                add_sense(entry, pos, [term], specialized=True)
+                general.add((pos, term))
+                added += 1
+        if word not in editorial:
+            wn_counts = {(pos, term): wordnet.sense_support(word, pos, glosses)
+                         for (pos, term), glosses in definitions.items()}
+
+            def term_evidence(pos, term):
+                return (max(0, counts[word, pos, term] - 1), wn_counts.get((pos, term), 0))
+
             for sense in senses:
                 pos = sense["pos"]
                 sense["translations"].sort(key=lambda term: (
-                    (pos, term) not in general, -max(0, counts[word, pos, term] - 1),
+                    (pos, term) not in general, -term_evidence(pos, term)[0], -term_evidence(pos, term)[1],
                 ))
 
             def priority(sense):
                 pos = sense["pos"]
                 level = profile.get((word, pos))
-                usage = max(counts[word, pos, term] for term in sense["translations"])
-                return (all((pos, term) not in general for term in sense["translations"]),
-                        LEVELS.index(level) if level else len(LEVELS), -max(0, usage - 1))
+                usage, sense_count = term_evidence(pos, sense["translations"][0])
+                return ((pos, sense["translations"][0]) not in general, usage < 5,
+                        LEVELS.index(level) if level else len(LEVELS), -usage, -sense_count)
 
             senses.sort(key=priority)
         reordered += original != [(sense["pos"], tuple(sense["translations"])) for sense in senses]
         primary = senses[0]
+        pos, term = primary["pos"], primary["translations"][0]
+        if word in editorial:
+            basis = "editorial"
+        elif counts[word, pos, term] >= 2:
+            basis = "alignedCorpus"
+        elif wn_counts.get((pos, term)):
+            basis = "taggedWordNetSense"
+        else:
+            basis = "dictionaryOrder"
+        evidence[basis] += 1
+        if basis == "dictionaryOrder" and (len(senses) > 1 or len(primary["translations"]) > 1):
+            entry["primaryUncertain"] = True
         candidates = (examples.get((word, primary["pos"], term)) for term in primary["translations"][:3])
         example = next((candidate for candidate in candidates if candidate), None)
         if example:
             entry["example"] = example
-    return reordered
+        for sense in senses:
+            del sense["translations"][15:]
+    return {"reorderedEntries": reordered, "additionalTranslations": added, "primaryEvidence": dict(evidence),
+            "needsMeaningReview": sum(e.get("primaryUncertain", False) for e in entries)}
 
 def build():
     profile = profiles()
@@ -201,7 +244,12 @@ def build():
             continue
         senses = {"senses": []}
         for pos, sense, specialized in blocks(article):
-            add_sense(senses, pos, (unaccent(t.strip()) for t in terms(sense) if UK.search(t)), specialized)
+            values = [unaccent(t.strip()) for t in terms(sense) if UK.search(t)]
+            add_sense(senses, pos, values, specialized)
+            for value in values:
+                gloss = clean(sense).partition("—")[2]
+                if gloss:
+                    senses.setdefault("_glosses", defaultdict(list))[pos, value].append(gloss)
         if not senses["senses"]:
             continue
         match = re.search(r'<div style="color:#666666">(/[^<]+/)</div>', article)
@@ -218,6 +266,8 @@ def build():
             for candidate in terms(sense, reverse=True):
                 word = key(candidate)
                 if word in entries and entries[word]["source"] == "KOReader en–uk":
+                    if not specialized:
+                        entries[word].setdefault("_reverse", set()).add((pos, uk))
                     continue
                 if (not EN.fullmatch(word) or len(word) < 2 or not candidate.strip().islower()
                     or (word not in freq and word not in ipa and (word, pos) not in profile)):
@@ -265,12 +315,13 @@ def build():
                 value = " ".join(ipa_value.split())
                 if value:
                     entry.update(ipa=f"/{value}/", ipaEstimated=True)
-    reordered = rank_meanings(selected, profile, editorial)
+    wordnet = WordNetEvidence(INPUT / "wordnet.zip", {key(e["word"]) for e in selected})
+    audit = rank_meanings(selected, profile, editorial, wordnet)
     for rank, entry in enumerate(selected, 1):
         entry["rank"] = rank
     assert len({e["id"] for e in selected}) == len(selected)
     assert all(e["senses"] and all(s["translations"] for s in e["senses"]) for e in selected)
-    return selected, forward_count, len(entries), reordered
+    return selected, forward_count, len(entries), audit
 
 def main():
     parser = argparse.ArgumentParser()
@@ -286,7 +337,7 @@ def main():
             pending.replace(path)
         if not path.exists() or not path.stat().st_size:
             parser.error(f"missing {path}; use --download")
-    entries, forward_count, candidates, reordered = build()
+    entries, forward_count, candidates, audit = build()
     OUTPUT.mkdir(parents=True, exist_ok=True)
     report = {
         "words": len(entries),
@@ -298,10 +349,12 @@ def main():
         "missingIPA": sum(not e["ipa"] for e in entries),
         "examples": sum("example" in e for e in entries),
         "editorialEntries": sum(e["source"].startswith("English 25K") for e in entries),
-        "reorderedEntries": reordered,
+        **audit,
         "sources": {name: {"url": url, "sha256": sha256((INPUT / name).read_bytes()).hexdigest()}
                     for name, url in SOURCES.items()},
     }
+    with ZipFile(INPUT / "wordnet.zip") as archive:
+        (OUTPUT / "WORDNET-LICENSE.txt").write_bytes(archive.read("wordnet/LICENSE"))
     (OUTPUT / "words.json").write_text(json.dumps(entries, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (OUTPUT / "quality.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "sources"}, ensure_ascii=False))

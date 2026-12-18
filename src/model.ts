@@ -15,6 +15,7 @@ export interface Word {
   id: string; word: string; ipa: string; level: Level; estimated: boolean;
   senses: Sense[]; frequency: number; rank: number; source: string;
   ipaEstimated?: boolean;
+  primaryUncertain?: boolean;
   example?: { en: string; uk: string; credit: string };
 }
 export interface ReviewSchedule { due: number; streak: number; primed: boolean }

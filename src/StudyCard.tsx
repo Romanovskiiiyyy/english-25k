@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { dayKey, posLabels, repetitionsToMaster, translation, type Custom, type Direction, type History, type Word } from './model'
+import { dayKey, posLabels, repetitionsToMaster, type Custom, type Direction, type History, type Word } from './model'
 import { Icon } from './ui'
 
 export function StudyCard({ word, edit, direction, repetition, mastered, onView, toggleFavorite, answer, speak }: {
@@ -15,6 +15,8 @@ export function StudyCard({ word, edit, direction, repetition, mastered, onView,
   const card = useRef<HTMLElement>(null)
   const english = flipped ? direction === 'uk-en' : direction === 'en-uk'
   const [primary, ...otherSenses] = word.senses
+  const mainTranslation = edit?.translation || primary.translations[0]
+  const alternatives = edit?.translation ? primary.translations : primary.translations.slice(1)
 
   useEffect(() => {
     if (!card.current) return
@@ -79,18 +81,19 @@ export function StudyCard({ word, edit, direction, repetition, mastered, onView,
         onClick={e => { e.stopPropagation(); toggleFavorite() }}><Icon name="star"/></button>
     </div>
     <div className="card-content" key={String(flipped)} aria-live="polite">
-      <div className="word">{english ? word.word : translation(word, edit)}</div>
+      <div className="word">{english ? word.word : mainTranslation}</div>
       {english && word.ipa && <div className="ipa" title={word.ipaEstimated ? "Автоматична транскрипція" : undefined}>{word.ipa}{word.ipaEstimated ? " ≈" : ""}</div>}
       {flipped && <>
         <div className="card-senses">
           <div>
             <span>{posLabels[primary.pos] ?? primary.pos}</span>
-            {english && <p>{translation(word, edit)}</p>}
+            {english && <p>{mainTranslation}</p>}
+            {word.primaryUncertain && !edit?.translation && <small className="translation-note">Порядок значень орієнтовний</small>}
           </div>
-          {(otherSenses.length > 0 || (!edit?.translation && primary.translations.length > 3)) &&
-            <details className="other-senses" onClick={e => e.stopPropagation()}>
+          {(otherSenses.length > 0 || alternatives.length > 0) &&
+            <details open className="other-senses" onClick={e => e.stopPropagation()}>
               <summary>Інші значення</summary>
-              {!edit?.translation && primary.translations.length > 3 && <p>{primary.translations.slice(3).join(', ')}</p>}
+              {alternatives.length > 0 && <p>{alternatives.join(', ')}</p>}
               {otherSenses.map(sense => <div key={sense.pos}>
                 <span>{posLabels[sense.pos] ?? sense.pos}</span>
                 <p>{sense.translations.join(', ')}</p>

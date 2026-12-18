@@ -230,3 +230,4 @@ dialog::backdrop { background: #0009; }
 .other-senses { margin-top: 10px; }
 .other-senses summary { cursor: pointer; color: var(--accent); font-size: .87rem; padding-block: 5px; }
 .other-senses div { margin-top: 6px; }
+.translation-note { display: block; margin-top: 4px; color: var(--muted); font-size: .81rem; }

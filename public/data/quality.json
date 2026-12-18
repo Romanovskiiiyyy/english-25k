@@ -3,8 +3,8 @@
   "forwardHeadwordsAfterFilter": 20672,
   "uniqueCandidates": 26178,
   "levels": {
-    "A1": 973,
-    "A2": 1172,
+    "A1": 974,
+    "A2": 1171,
     "B2": 2056,
     "B1": 1912,
     "C1": 18486,
@@ -13,9 +13,17 @@
   "approximateLevels": 18128,
   "generatedIPA": 5487,
   "missingIPA": 0,
-  "examples": 3227,
-  "editorialEntries": 146,
-  "reorderedEntries": 916,
+  "examples": 3286,
+  "editorialEntries": 193,
+  "reorderedEntries": 1015,
+  "additionalTranslations": 126,
+  "primaryEvidence": {
+    "editorial": 193,
+    "alignedCorpus": 2070,
+    "dictionaryOrder": 22425,
+    "taggedWordNetSense": 312
+  },
+  "needsMeaningReview": 8192,
   "sources": {
     "en-uk.zip": {
       "url": "https://github.com/DanielGregorini/koreader-dicts/releases/latest/download/en-uk.zip",
@@ -44,6 +52,10 @@
     "tatoeba.tsv": {
       "url": "https://www.manythings.org/anki/ukr-eng.zip",
       "sha256": "b45639a6f0be62278e2608b12ea8fe5e46d8363cd43eb1145063ca7470b68940"
+    },
+    "wordnet.zip": {
+      "url": "https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/wordnet.zip",
+      "sha256": "cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59"
     }
   }
 }

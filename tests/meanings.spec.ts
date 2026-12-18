@@ -14,6 +14,7 @@ test('frequent everyday meanings are shown before niche entries', () => {
   expect(words.get('house')?.senses[0].translations[0]).toBe('будинок')
   expect(words.get('water')?.senses[0].translations[0]).toBe('вода')
   expect(words.get('course')?.senses[0].translations[0]).toBe('курс')
+  expect(words.get('minutes')?.senses[0].translations).toEqual(['хвилини', 'протокол засідання'])
   expect(words.get('use')?.ipa).toBe('/juːz/')
   expect(words.get('lead')?.ipa).toBe('/liːd/')
 })

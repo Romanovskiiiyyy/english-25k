@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { defaults, reviewWord, type Word } from '../src/model'
 
 const word = '.flashcard .word'
 test.beforeEach(async ({ page }) => {
@@ -23,6 +25,38 @@ test('flip, answer, undo, skip and reload a session', async ({ page }) => {
   await expect(page.locator(word)).not.toHaveText(second)
   await page.getByRole('button', { name: 'Статистика' }).click()
   await expect(page.locator('.metrics > div').filter({ hasText: 'Переглянуті' })).toHaveText('1Переглянуті')
+})
+
+test('a pre-update backup keeps a replaced word in its review queue and preserves its note', async ({ page }) => {
+  const retired: Word[] = JSON.parse(readFileSync('public/data/retired-words.json', 'utf8'))
+  const { id, word: headword } = retired[0]
+  const time = new Date(Date.now() - 2 * 86_400_000)
+  const review = reviewWord(undefined, id, 'en-uk', 'good', time)!
+  const note = 'Моя нотатка до перенесеної картки'
+  const backup = {
+    format: 'english-25k', version: 1, reviews: [review], history: [], sessions: [],
+    preferences: [defaults], custom: [{ id, note, favorite: true }],
+  }
+  await page.getByRole('button', { name: 'Налаштування', exact: true }).click()
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'previous-progress.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)),
+  })
+  await page.getByRole('button', { name: 'Відновити', exact: true }).click()
+  await expect(page.getByText('Прогрес відновлено.')).toBeVisible()
+  await page.getByRole('button', { name: 'Навчання', exact: true }).click()
+  await page.getByRole('button', { name: /^До повторення/ }).click()
+  await expect(page.locator(word)).toHaveText(headword)
+  await expect(page.getByRole('button', { name: 'Видалити з обраного' })).toBeVisible()
+  await page.getByRole('button', { name: 'Без підтвердженого рівня', exact: true }).click()
+  await expect(page.locator(word)).toBeHidden()
+  await page.getByRole('button', { name: 'Словник', exact: true }).click()
+  await page.getByRole('searchbox').fill(headword)
+  const result = page.getByRole('button', { name: new RegExp(`^${headword} `) })
+  await page.getByLabel('Рівень', { exact: true }).selectOption('C1')
+  await expect(result).toBeHidden()
+  await page.getByLabel('Рівень', { exact: true }).selectOption('unconfirmed')
+  await result.click()
+  await expect(page.getByLabel('Примітка')).toHaveValue(note)
 })
 
 test('set favorite, edit translation, add word and import exported progress', async ({ page }) => {

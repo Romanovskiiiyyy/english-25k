@@ -102,15 +102,45 @@ def add_sense(entry, pos, values, specialized=False):
 
 def profiles():
     levels = {}
+    cefr_j_groups = set()
     for name in ("cefr.csv", "octanove.csv"):
         with (INPUT / name).open(encoding="utf-8-sig", newline="") as f:
             for row in csv.DictReader(f):
-                for variant in row["headword"].split("/"):
+                variants = row["headword"].split("/")
+                if name == "cefr.csv":
+                    cefr_j_groups.add(tuple(dict.fromkeys(key(variant) for variant in variants)))
+                for variant in variants:
                     word = key(variant)
                     level = row["CEFR"].strip()
                     if word and level in LEVELS:
                         levels.setdefault((word, row["pos"].strip()), level)
-    return levels
+    return levels, cefr_j_groups
+
+
+def cefr_additions(profile):
+    translations = {}
+    spelling = {}
+    lower_levels = {}
+    for (word, _), level in profile.items():
+        if level not in LEVELS[:4]:
+            continue
+        lower_levels[word] = min(level, lower_levels.get(word, level))
+    path = ROOT / "scripts" / "cefr_additions.tsv"
+    for line in path.read_text(encoding="utf-8").splitlines():
+        display, raw_senses = line.split("\t", 1)
+        word = key(display)
+        if word in translations or word not in lower_levels:
+            raise ValueError(f"Duplicate or unattested CEFR-J addition: {display}")
+        senses = {}
+        for item in raw_senses.split("|"):
+            pos, raw_terms = item.split(":", 1)
+            terms = re.split(r", (?![^()]*\)|хто\b|що\b|який\b)", raw_terms)
+            if not all(UK.search(term) for term in terms):
+                raise ValueError(f"Expected Ukrainian translations: {display}")
+            senses[POS[pos + "."]] = terms
+        translations[word] = senses
+        spelling[word] = display
+    return translations, spelling, {word: lower_levels[word] for word in spelling}
 
 def corpus():
     with gzip.open(INPUT / "freq.gz") as src:
@@ -233,7 +263,7 @@ def rank_meanings(entries, profile, editorial, wordnet):
             "needsMeaningReview": sum(e.get("primaryUncertain", False) for e in entries)}
 
 def build():
-    profile = profiles()
+    profile, cefr_j_groups = profiles()
     freq = corpus()
     with (INPUT / "ipa.txt").open(encoding="utf-8") as f:
         ipa = dict(line.rstrip("\n").split("\t", 1) for line in f if "\t" in line)
@@ -276,6 +306,8 @@ def build():
                                                   "ipa": ipa.get(word, "").split(", ")[0]})
                 add_sense(entry, pos, [uk], specialized)
     editorial = json.loads((ROOT / "scripts" / "common_words.json").read_text(encoding="utf-8-sig"))
+    additions, spelling, added_levels = cefr_additions(profile)
+    editorial.update(additions)
     for word, senses in editorial.items():
         entry = entries.setdefault(word, {"word": word, "ipa": ipa.get(word, "").split(", ")[0]})
         entry["source"] = "English 25K (редакторський переклад)"
@@ -297,10 +329,9 @@ def build():
         if not attested:
             attested = [profile[word, p] for p in POS.values() if (word, p) in profile]
         score = frequency(word)
-        estimated = "A1" if score >= 6.4 else "A2" if score >= 5.9 else "B1" if score >= 5.35 else "B2" if score >= 4.8 else "C1"
-        entry.update(id=f"en:{word}", word="I" if word == "i" else word, frequency=score,
-                     level=min(attested, key=LEVELS.index) if attested else estimated,
-                     estimated=not attested)
+        level = added_levels.get(word) or (min(attested, key=LEVELS.index) if attested else "unconfirmed")
+        entry.update(id=f"en:{word}", word=spelling.get(word, "I" if word == "i" else word), frequency=score,
+                     level=level, estimated=level == "unconfirmed")
     ordered = sorted(entries.values(), key=lambda e: (-e["frequency"], e["word"]))
     # Preserve attested curriculum headwords alongside the most frequent modern vocabulary.
     core = {e["word"] for e in ordered if not e["estimated"]}
@@ -321,12 +352,16 @@ def build():
         entry["rank"] = rank
     assert len({e["id"] for e in selected}) == len(selected)
     assert all(e["senses"] and all(s["translations"] for s in e["senses"]) for e in selected)
-    return selected, forward_count, len(entries), audit
+    present = {entry["id"][3:] for entry in selected}
+    coverage = {"headwordGroups": len(cefr_j_groups), "missingHeadwordGroups": sum(
+        not present.intersection(variants) for variants in cefr_j_groups), "editorialAdditions": len(additions)}
+    return selected, forward_count, len(entries), audit, coverage
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--download", action="store_true", help="Download missing upstream inputs")
     parser.add_argument("--refresh", action="store_true", help="Replace all upstream inputs")
+    parser.add_argument("--archive-replaced", action="store_true", help="Keep replaced cards for existing study records")
     args = parser.parse_args()
     INPUT.mkdir(parents=True, exist_ok=True)
     for name, url in SOURCES.items():
@@ -337,14 +372,15 @@ def main():
             pending.replace(path)
         if not path.exists() or not path.stat().st_size:
             parser.error(f"missing {path}; use --download")
-    entries, forward_count, candidates, audit = build()
+    entries, forward_count, candidates, audit, coverage = build()
     OUTPUT.mkdir(parents=True, exist_ok=True)
     report = {
         "words": len(entries),
         "forwardHeadwordsAfterFilter": forward_count,
         "uniqueCandidates": candidates,
         "levels": dict(Counter(e["level"] for e in entries)),
-        "approximateLevels": sum(e["estimated"] for e in entries),
+        "unconfirmedLevels": sum(e["estimated"] for e in entries),
+        "cefrJ": coverage,
         "generatedIPA": sum(e.get("ipaEstimated", False) for e in entries),
         "missingIPA": sum(not e["ipa"] for e in entries),
         "examples": sum("example" in e for e in entries),
@@ -355,7 +391,17 @@ def main():
     }
     with ZipFile(INPUT / "wordnet.zip") as archive:
         (OUTPUT / "WORDNET-LICENSE.txt").write_bytes(archive.read("wordnet/LICENSE"))
-    (OUTPUT / "words.json").write_text(json.dumps(entries, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    words_path = OUTPUT / "words.json"
+    if args.archive_replaced:
+        archive_path = OUTPUT / "retired-words.json"
+        present = {entry["id"] for entry in entries}
+        archived = json.loads(archive_path.read_text(encoding="utf-8")) if archive_path.exists() else []
+        previous = json.loads(words_path.read_text(encoding="utf-8"))
+        archived = {entry["id"]: entry for entry in [*archived, *previous] if entry["id"] not in present}
+        for entry in archived.values():
+            entry.update(level="unconfirmed", estimated=True, retired=True)
+        archive_path.write_text(json.dumps(list(archived.values()), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    words_path.write_text(json.dumps(entries, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (OUTPUT / "quality.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "sources"}, ensure_ascii=False))
 

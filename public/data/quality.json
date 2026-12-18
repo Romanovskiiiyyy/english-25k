@@ -1,29 +1,35 @@
 {
   "words": 25000,
   "forwardHeadwordsAfterFilter": 20672,
-  "uniqueCandidates": 26178,
+  "uniqueCandidates": 27099,
   "levels": {
-    "A1": 974,
-    "A2": 1171,
-    "B2": 2056,
-    "B1": 1912,
-    "C1": 18486,
+    "A1": 1015,
+    "unconfirmed": 17207,
+    "A2": 1249,
+    "B2": 2453,
+    "B1": 2135,
+    "C1": 540,
     "C2": 401
   },
-  "approximateLevels": 18128,
-  "generatedIPA": 5487,
+  "unconfirmedLevels": 17207,
+  "cefrJ": {
+    "headwordGroups": 6863,
+    "missingHeadwordGroups": 0,
+    "editorialAdditions": 921
+  },
+  "generatedIPA": 4991,
   "missingIPA": 0,
-  "examples": 3286,
-  "editorialEntries": 193,
+  "examples": 3382,
+  "editorialEntries": 1114,
   "reorderedEntries": 1015,
   "additionalTranslations": 126,
   "primaryEvidence": {
-    "editorial": 193,
+    "editorial": 1114,
     "alignedCorpus": 2070,
-    "dictionaryOrder": 22425,
-    "taggedWordNetSense": 312
+    "dictionaryOrder": 21506,
+    "taggedWordNetSense": 310
   },
-  "needsMeaningReview": 8192,
+  "needsMeaningReview": 8015,
   "sources": {
     "en-uk.zip": {
       "url": "https://github.com/DanielGregorini/koreader-dicts/releases/latest/download/en-uk.zip",

@@ -1,12 +1,13 @@
-import { dayKey, isDue, isMastered, levels, status, type History, type Review, type Word } from './model'
+import { dayKey, isDue, isMastered, levelLabel, status, unconfirmedLevel, wordLevel, wordLevels, type History, type Review, type Word } from './model'
 import { number } from './ui'
 
-export function Statistics({ words, reviews, history, viewedToday }: {
-  words: Word[]; reviews: Map<string, Review>; history: History[]; viewedToday: number;
+export function Statistics({ words, retained, reviews, history, viewedToday }: {
+  words: Word[]; retained: Word[]; reviews: Map<string, Review>; history: History[]; viewedToday: number;
 }) {
   const now = Date.now()
-  const recognized = words.filter(word => reviews.has(word.id))
+  const recognized = [...words, ...retained].filter(word => reviews.has(word.id))
   const mastered = recognized.filter(word => isMastered(reviews.get(word.id)))
+  const catalogMastered = mastered.filter(word => !word.retired)
   const unknown = recognized.filter(word => status(reviews.get(word.id), now) === 'unknown').length
   const due = recognized.filter(word => isDue(reviews.get(word.id), now)).length
   const activeDays = new Set(history.map(event => dayKey(new Date(event.at))))
@@ -58,13 +59,15 @@ export function Statistics({ words, reviews, history, viewedToday }: {
       </svg><div className="chart-label"><span>30 днів тому</span><span>Сьогодні</span></div>
     </section>
     <section className="panel"><h3>Прогрес за рівнями</h3>
-      <p className="muted">Засвоєно {words.length ? (mastered.length / words.length * 100).toLocaleString('uk-UA', { maximumFractionDigits: 2 }) : 0}% словника</p>
-      {levels.map(level => {
-        const total = words.filter(w => w.level === level).length
-        const count = mastered.filter(w => w.level === level).length
-        return <div className="level-progress" key={level}><span>{level}</span><progress value={count} max={Math.max(1, total)}/>
+      <p className="muted">Засвоєно {words.length ? (catalogMastered.length / words.length * 100).toLocaleString('uk-UA', { maximumFractionDigits: 2 }) : 0}% словника</p>
+      {wordLevels.map(level => {
+        const total = words.filter(w => wordLevel(w) === level).length
+        const count = catalogMastered.filter(w => wordLevel(w) === level).length
+        return <div className={level === unconfirmedLevel ? 'level-progress unconfirmed-progress' : 'level-progress'} key={level}>
+          <span>{levelLabel(level)}</span><progress aria-label={levelLabel(level)} value={count} max={Math.max(1, total)}/>
           <small>{number(count)} / {number(total)}</small></div>
       })}
+      {!!retained.length && <p className="muted">Картки з попереднього словника {number(retained.length)}</p>}
     </section>
   </>
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Dictionary, EditWord } from './Dictionary'
-import { levels, modeLabels, repetitionsToMaster, reviewSchedule, type Mode, type Word } from './model'
+import { includesUnconfirmed, levels, modeLabels, repetitionsToMaster, reviewSchedule, unconfirmedLabel, type Mode, type Word } from './model'
 import { PlacementTest } from './PlacementTest'
 import { Settings } from './Settings'
 import { Statistics } from './Statistics'
@@ -60,6 +60,7 @@ export function App() {
   })
 
   const { current, prefs, session } = s
+  const extraLevelSelected = includesUnconfirmed(prefs)
   const schedule = current ? reviewSchedule(s.reviews.get(current.id)) : undefined
   const isSecondary = secondaryModes.some(mode => mode === prefs.mode)
   function changeMode(mode: Mode) {
@@ -77,7 +78,7 @@ export function App() {
         {view === 'study' && checkingLevel && <PlacementTest words={s.words}
           exit={() => setCheckingLevel(false)}
           applyLevel={async level => {
-            await s.changePreferences({ mode: 'new', levels: [level] })
+            await s.changePreferences({ mode: 'new', levels: [level], includeUnconfirmed: false })
             setCheckingLevel(false)
           }}/>}
         {view === 'study' && !checkingLevel && <>
@@ -103,13 +104,18 @@ export function App() {
               </button>)}
             </div>
           </div>
-          <div className="levels" aria-label="Рівні навчання">{levels.map(level =>
+          <div className="levels" role="group" aria-label="Рівні навчання">{levels.map(level =>
             <button key={level} aria-pressed={prefs.levels.includes(level)} onClick={() => {
               const chosen = prefs.levels.includes(level)
               const next = chosen ? prefs.levels.filter(l => l !== level) : levels.filter(l => l === level || prefs.levels.includes(l))
-              if (next.length) void s.changePreferences({ levels: next })
-              else setNotice('Залиште щонайменше один рівень.')
-            }}>{level}</button>)}</div>
+              if (next.length || extraLevelSelected) void s.changePreferences({ levels: next })
+              else setNotice('Виберіть щонайменше одну групу слів.')
+            }}>{level}</button>)}
+            <button className="unconfirmed-filter" aria-pressed={extraLevelSelected} onClick={() => {
+              if (!extraLevelSelected || prefs.levels.length) void s.changePreferences({ includeUnconfirmed: !extraLevelSelected })
+              else setNotice('Виберіть щонайменше одну групу слів.')
+            }}>{unconfirmedLabel}</button>
+          </div>
           {prefs.mode === 'assessment' && <div className="assessment-help">
             <p>Відмічайте знайомі й незнайомі слова. Картки з відповіддю збережуться у прогресі, і відбір продовжиться з наступного слова.</p>
             <button onClick={() => changeMode('unknown')}>Вчити незнайомі, коли настане час</button>
@@ -154,7 +160,8 @@ export function App() {
           </details>
         </>}
         {view === 'dictionary' && <Dictionary words={s.allWords} custom={s.custom} reviews={s.reviews} edit={word => setEditor({ word })}/>}
-        {view === 'statistics' && <Statistics words={s.allWords} reviews={s.reviews} history={s.history} viewedToday={s.viewedToday}/>}
+        {view === 'statistics' && <Statistics words={s.catalog} retained={s.retained}
+          reviews={s.reviews} history={s.history} viewedToday={s.viewedToday}/>}
         {view === 'settings' && <Settings prefs={prefs} offline={offline} change={s.changePreferences}
           restart={s.restart} reload={s.reloadProgress} notify={setNotice}/>}
       </>}

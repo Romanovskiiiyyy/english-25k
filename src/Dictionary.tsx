@@ -1,5 +1,5 @@
 import { useMemo, useRef, useEffect, useState, type FormEvent } from 'react'
-import { levels, posLabels, status, statusLabels, translation, uniqueId, type Custom, type Level, type Review, type Word } from './model'
+import { levelLabel, levels, posLabels, status, statusLabels, translation, uniqueId, wordLevel, wordLevels, type Custom, type Level, type Review, type Word } from './model'
 import { Icon, number } from './ui'
 
 export function Dictionary({ words, custom, reviews, edit }: {
@@ -14,7 +14,7 @@ export function Dictionary({ words, custom, reviews, edit }: {
   const normalize = (value: string) => value.toLowerCase().replaceAll('’', "'").replaceAll('\u0301', '')
   const needle = normalize(query.trim())
   const filtered = useMemo(() => words.filter(word => {
-    if (level && word.level !== level || pos && !word.senses.some(sense => sense.pos === pos)) return false
+    if (level && wordLevel(word) !== level || pos && !word.senses.some(sense => sense.pos === pos)) return false
     if (progress && status(reviews.get(word.id)) !== progress) return false
     if (band && (band === 'top' ? word.rank > 5000 : band === 'middle' ? word.rank <= 5000 || word.rank > 15000 : word.rank <= 15000)) return false
     if (!needle) return true
@@ -31,7 +31,7 @@ export function Dictionary({ words, custom, reviews, edit }: {
       onChange={e => change(setQuery, e.target.value)}/></label>
     <div className="dictionary-filters">
       <select aria-label="Рівень" value={level} onChange={e => change(setLevel, e.target.value)}>
-        <option value="">Усі рівні</option>{levels.map(l => <option key={l}>{l}</option>)}</select>
+        <option value="">Усі рівні</option>{wordLevels.map(l => <option key={l} value={l}>{levelLabel(l)}</option>)}</select>
       <select aria-label="Частина мови" value={pos} onChange={e => change(setPos, e.target.value)}>
         <option value="">Частина мови</option>{Object.entries(posLabels).map(([p, label]) => <option key={p} value={p}>{label}</option>)}</select>
       <select aria-label="Статус" value={progress} onChange={e => change(setProgress, e.target.value)}>
@@ -43,7 +43,7 @@ export function Dictionary({ words, custom, reviews, edit }: {
     <p className="muted result-count">Знайдено {number(filtered.length)}</p>
     <ul className="word-list">{filtered.slice(current * pageSize, (current + 1) * pageSize).map(word => <li key={word.id}>
       <button onClick={() => edit(word)}><span><strong>{word.word}</strong><small>{translation(word, custom.get(word.id))}</small></span>
-        <span className="level-mark">{word.level}{word.estimated ? ' ≈' : ''}</span></button></li>)}</ul>
+        <span className="level-mark">{levelLabel(wordLevel(word))}{word.id.startsWith('own:') && word.estimated ? ' ≈' : ''}</span></button></li>)}</ul>
     {!filtered.length && <p className="empty">За цими фільтрами немає слів.</p>}
     {!!last && <div className="pagination">
       <button disabled={!current} onClick={() => { setPage(current - 1); window.scrollTo(0, 0) }}>Назад</button>
@@ -97,7 +97,7 @@ export function EditWord({ word, custom, save, close }: {
       <label>Український переклад<textarea name="translation" required maxLength={500}
         defaultValue={word ? translation(word, custom) : ''}/></label>
       <label>Примітка<textarea name="note" maxLength={3000} defaultValue={custom?.note ?? ''}/></label>
-      {word && <p className="muted">{word.source}{word.estimated ? ' · Рівень орієнтовний' : ''}</p>}
+      {word && <p className="muted">{word.source} · {levelLabel(wordLevel(word))}{word.id.startsWith('own:') && word.estimated ? ' ≈' : ''}</p>}
       {problem && <p role="alert">{problem}</p>}
       <button className="primary" disabled={saving}>Зберегти</button>
     </form>

@@ -3,6 +3,10 @@ import { createEmptyCard, fsrs, Rating, type Card } from 'ts-fsrs'
 
 export const levels = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const
 export type Level = typeof levels[number]
+export const unconfirmedLevel = 'unconfirmed'
+export const unconfirmedLabel = 'Без підтвердженого рівня'
+export const wordLevels = [...levels, unconfirmedLevel] as const
+export type WordLevel = typeof wordLevels[number]
 export type Direction = 'en-uk' | 'uk-en'
 export type StudyDirection = Direction | 'mixed'
 export const modeLabels = {
@@ -12,10 +16,11 @@ export const modeLabels = {
 export type Mode = keyof typeof modeLabels
 export interface Sense { pos: string; translations: string[] }
 export interface Word {
-  id: string; word: string; ipa: string; level: Level; estimated: boolean;
+  id: string; word: string; ipa: string; level: WordLevel; estimated: boolean;
   senses: Sense[]; frequency: number; rank: number; source: string;
   ipaEstimated?: boolean;
   primaryUncertain?: boolean;
+  retired?: boolean;
   example?: { en: string; uk: string; credit: string };
 }
 export interface ReviewSchedule { due: number; streak: number; primed: boolean }
@@ -31,7 +36,7 @@ export interface Custom {
   id: string; favorite?: boolean; note?: string; word?: Word; translation?: string;
 }
 export interface Preferences {
-  id: 'preferences'; levels: Level[]; mode: Mode; order: 'frequency' | 'random';
+  id: 'preferences'; levels: Level[]; includeUnconfirmed?: boolean; mode: Mode; order: 'frequency' | 'random';
   direction: StudyDirection; theme: 'dark' | 'light' | 'system';
 }
 export interface Session {
@@ -44,6 +49,23 @@ export interface WordView { day: string; wordId: string }
 export const defaults: Preferences = {
   id: 'preferences', levels: [...levels], mode: 'new', order: 'frequency',
   direction: 'en-uk', theme: 'dark',
+}
+
+export function wordLevel(word: Word): WordLevel {
+  return word.estimated && !word.id.startsWith('own:') ? unconfirmedLevel : word.level
+}
+
+export function levelLabel(level: WordLevel) {
+  return level === unconfirmedLevel ? unconfirmedLabel : level
+}
+
+export function includesUnconfirmed(prefs: Preferences) {
+  return prefs.includeUnconfirmed ?? levels.every(level => prefs.levels.includes(level))
+}
+
+export function matchesLevel(word: Word, prefs: Preferences) {
+  const level = wordLevel(word)
+  return level === unconfirmedLevel ? includesUnconfirmed(prefs) : prefs.levels.includes(level)
 }
 export const posLabels: Record<string, string> = {
   noun: 'іменник', verb: 'дієслово', adjective: 'прикметник', adverb: 'прислівник',
@@ -134,12 +156,12 @@ export function reviewWord(previous: Review | undefined, id: string, direction: 
 export function selectWords(words: Word[], reviews: Map<string, Review>, custom: Map<string, Custom>,
   preferences: Preferences, now: number) {
   return words.filter(word => {
-    if (!preferences.levels.includes(word.level)) return false
+    if (!matchesLevel(word, preferences)) return false
     const review = reviews.get(word.id)
     if (review && !isDue(review, now)) return false
     switch (preferences.mode) {
       case 'new':
-      case 'assessment': return !review
+      case 'assessment': return !word.retired && !review
       case 'unknown': return status(review, now) === 'unknown'
       case 'review': return Boolean(review)
       case 'practiced': return Boolean(review)
@@ -208,14 +230,15 @@ export async function restoreBackup(contents: string) {
     && (c.favorite === undefined || typeof c.favorite === 'boolean')
     && (c.note === undefined || string(c.note)) && (c.translation === undefined || string(c.translation))
     && (!c.word || (c.id.startsWith('own:') && c.word.id === c.id && string(c.word.word)
-      && string(c.word.ipa) && includes(c.word.level, [...levels]) && finite(c.word.rank)
+      && string(c.word.ipa) && includes(c.word.level, [...wordLevels]) && finite(c.word.rank)
       && finite(c.word.frequency) && typeof c.word.estimated === 'boolean' && string(c.word.source)
       && Array.isArray(c.word.senses) && c.word.senses.length > 0
       && c.word.senses.every(s => s && string(s.pos) && Array.isArray(s.translations)
         && s.translations.length > 0 && s.translations.every(t => string(t) && t.trim()))
       && (!c.word.example || [c.word.example.en, c.word.example.uk, c.word.example.credit].every(string))))))
   required(data.preferences.length <= 1 && data.preferences.every((p: Preferences) =>
-    p && p.id === 'preferences' && Array.isArray(p.levels) && p.levels.length
+    p && p.id === 'preferences' && Array.isArray(p.levels) && (p.levels.length > 0 || p.includeUnconfirmed === true)
+    && (p.includeUnconfirmed === undefined || typeof p.includeUnconfirmed === 'boolean')
     && p.levels.every(l => includes(l, [...levels])) && Object.hasOwn(modeLabels, p.mode)
     && includes(p.order, ['frequency', 'random']) && includes(p.direction, [...directions, 'mixed'])
     && includes(p.theme, ['light', 'dark', 'system'])))

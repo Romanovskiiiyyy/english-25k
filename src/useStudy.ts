@@ -1,15 +1,19 @@
 import { liveQuery } from 'dexie'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { dayKey, db, defaults, isMastered, reviewSchedule, reviewWord, selectWords, shuffle, uniqueId,
+import { dayKey, db, defaults, includesUnconfirmed, isMastered, matchesLevel, reviewSchedule, reviewWord, selectWords, shuffle, uniqueId,
   type Custom, type Direction, type History, type Preferences, type Review, type Session, type Word } from './model'
 
-const signature = (p: Preferences) => JSON.stringify([p.levels, p.mode, p.order, p.direction])
+const signature = (p: Preferences) => JSON.stringify([
+  p.levels, p.mode, p.order, p.direction,
+  ...(includesUnconfirmed(p) === includesUnconfirmed({ ...p, includeUnconfirmed: undefined }) ? [] : [p.includeUnconfirmed]),
+])
 function newSession(p: Preferences): Session {
   return { id: 'session', signature: signature(p), seed: crypto.getRandomValues(new Uint32Array(1))[0], completed: [] }
 }
 
 export function useStudy(notify: (value: string) => void) {
   const [words, setWords] = useState<Word[]>([])
+  const [archive, setArchive] = useState<Word[]>([])
   const [reviews, setReviews] = useState(new Map<string, Review>())
   const [history, setHistory] = useState<History[]>([])
   const [custom, setCustom] = useState(new Map<string, Custom>())
@@ -63,12 +67,15 @@ export function useStudy(notify: (value: string) => void) {
   }
   useEffect(() => {
     const controller = new AbortController()
-    Promise.all([fetch('./data/words.json', { signal: controller.signal }).then(response => {
+    const getWords = async (file: string): Promise<Word[]> => {
+      const response = await fetch('./data/' + file, { signal: controller.signal })
       if (!response.ok) throw new Error('Не вдалося завантажити словник.')
       return response.json()
-    }), reloadProgress()]).then(([data]) => {
+    }
+    Promise.all([getWords('words.json'), getWords('retired-words.json'), reloadProgress()]).then(([data, retired]) => {
       if (controller.signal.aborted) return
       setWords(data)
+      setArchive(retired)
       setReady(true)
     }).catch(error => { if (!controller.signal.aborted) setProblem(String(error.message ?? error)) })
     const tick = window.setInterval(() => setNow(Date.now()), 15_000)
@@ -77,7 +84,12 @@ export function useStudy(notify: (value: string) => void) {
     return () => { controller.abort(); window.clearInterval(tick); window.removeEventListener('focus', refreshTime) }
   }, [])
 
-  const allWords = useMemo(() => [...words, ...Array.from(custom.values()).flatMap(item => item.word ? [item.word] : [])], [words, custom])
+  const catalog = useMemo(() => [...words, ...Array.from(custom.values()).flatMap(item => item.word ? [item.word] : [])], [words, custom])
+  const retained = useMemo(() => {
+    const activeIds = new Set(words.map(word => word.id))
+    return archive.filter(word => !activeIds.has(word.id) && (reviews.has(word.id) || custom.has(word.id)))
+  }, [words, archive, reviews, custom])
+  const allWords = useMemo(() => [...catalog, ...retained], [catalog, retained])
   const ordered = useMemo(() => prefs.order === 'random' ? shuffle(allWords, session.seed) : allWords,
     [allWords, prefs.order, session.seed])
   const choices = useMemo(() => selectWords(ordered, reviews, custom, prefs, now), [ordered, reviews, custom, prefs, now])
@@ -90,13 +102,13 @@ export function useStudy(notify: (value: string) => void) {
   const nextReview = useMemo(() => {
     let earliest = Infinity
     for (const word of allWords) {
-      if (!prefs.levels.includes(word.level)) continue
+      if (!matchesLevel(word, prefs)) continue
       const schedule = reviewSchedule(reviews.get(word.id))
       if (prefs.mode === 'unknown' && schedule?.primed) continue
       if (schedule && schedule.due > now) earliest = Math.min(earliest, schedule.due)
     }
     return Number.isFinite(earliest) ? earliest : null
-  }, [allWords, reviews, prefs.levels, prefs.mode, now])
+  }, [allWords, reviews, prefs, now])
   useEffect(() => {
     if (nextReview === null) return
     const delay = Math.min(2_147_483_647, Math.max(0, nextReview - Date.now()))
@@ -110,7 +122,7 @@ export function useStudy(notify: (value: string) => void) {
   async function changePreferences(part: Partial<Preferences>) {
     if (busy.current) return
     busy.current = true
-    const next = { ...prefs, ...part }
+    const next = { ...prefs, includeUnconfirmed: includesUnconfirmed(prefs), ...part }
     const newRound = signature(next) !== session.signature
     const round = newRound ? newSession(next) : session
     try {
@@ -224,7 +236,7 @@ export function useStudy(notify: (value: string) => void) {
   }
 
   return {
-    words, allWords, reviews, history, custom, prefs, session, undo, ready, problem, current, mastered, direction, reviewQueue, nextReview,
+    words, catalog, allWords, retained, reviews, history, custom, prefs, session, undo, ready, problem, current, mastered, direction, reviewQueue, nextReview,
     changePreferences, finish, undoAnswer, saveCustom, toggleFavorite, restart, reloadProgress, viewedToday, recordView,
   }
 }

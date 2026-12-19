@@ -48,7 +48,7 @@ test('level check resumes and recommends the first weak level without adding rev
   await expect(page.getByRole('button', { name: 'B1', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: 'A1', exact: true })).toHaveAttribute('aria-pressed', 'false')
   await page.getByRole('button', { name: 'Статистика' }).click()
-  await expect(page.locator('.metrics > div').filter({ hasText: 'Переглянуті' })).toHaveText('0Переглянуті')
+  await expect(page.locator('.daily-trained strong')).toHaveText('0')
 })
 
 test('the review shortcut shows scheduled timing after the first answer', async ({ page }) => {

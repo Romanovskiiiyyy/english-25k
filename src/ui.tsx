@@ -37,15 +37,18 @@ export function useOffline() {
     let live = true
     function controllerChanged() {
       if (reload) window.location.reload()
-      else if (live) setMessage('Словник готовий офлайн')
+      else if (live) {
+        setMessage('Словник готовий офлайн')
+        setUpdate(reg?.waiting ?? null)
+      }
     }
     function watch() {
       if (!live || !reg) return
-      if (reg.waiting) setUpdate(reg.waiting)
+      setUpdate(reg.waiting)
       const worker = reg.installing
       worker?.addEventListener('statechange', () => {
         if (!live) return
-        if (reg?.waiting) setUpdate(reg.waiting)
+        setUpdate(reg?.waiting ?? null)
         if (!navigator.serviceWorker.controller && worker.state === 'redundant')
           setMessage('Офлайн-копію не вдалося зберегти')
       })
@@ -60,7 +63,12 @@ export function useOffline() {
       await navigator.serviceWorker.ready
       if (live) setMessage('Словник готовий офлайн')
     }).catch(() => { if (live) setMessage('Офлайн-копію не вдалося зберегти') })
-    const requestUpdate = () => { reload = true }
+    const requestUpdate = () => {
+      const waiting = reg?.waiting
+      if (!waiting) return
+      reload = true
+      waiting.postMessage('activate-update')
+    }
     window.addEventListener('english-update', requestUpdate)
     return () => {
       live = false

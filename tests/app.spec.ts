@@ -24,7 +24,7 @@ test('flip, answer, undo, skip and reload a session', async ({ page }) => {
   await page.getByRole('button', { name: 'Пропустити' }).click()
   await expect(page.locator(word)).not.toHaveText(second)
   await page.getByRole('button', { name: 'Статистика' }).click()
-  await expect(page.locator('.metrics > div').filter({ hasText: 'Переглянуті' })).toHaveText('1Переглянуті')
+  await expect(page.locator('.metrics > div').filter({ hasText: 'У процесі вивчення' })).toHaveText('1У процесі вивчення')
 })
 
 test('a pre-update backup keeps a replaced word in its review queue and preserves its note', async ({ page }) => {

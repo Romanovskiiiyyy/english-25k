@@ -15,15 +15,18 @@ test('activating a new service worker preserves study progress', async ({ page }
     await expect(page.getByText('Офлайн готовий', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Знаю', exact: true }).click()
     await expect(page.getByText('1 за сесію')).toBeVisible()
+    await expect(page.locator('.daily-trained strong')).toHaveText('1')
     const current = await page.locator('.flashcard .word').innerText()
-    changed = true
-    await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update() })
     await page.getByRole('button', { name: 'Налаштування', exact: true }).click()
     const update = page.getByRole('button', { name: 'Застосувати оновлення' })
+    await expect(update).toBeHidden()
+    changed = true
+    await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update() })
     await expect(update).toBeVisible()
     await Promise.all([page.waitForEvent('load'), update.click()])
     await expect(page.locator('.flashcard .word')).toHaveText(current)
     await expect(page.getByText('1 за сесію')).toBeVisible()
+    await expect(page.locator('.daily-trained strong')).toHaveText('1')
     await expect.poll(() => page.evaluate(async () => (await caches.keys()).some(key => key.endsWith(':updated')))).toBe(true)
   } finally {
     await page.close()

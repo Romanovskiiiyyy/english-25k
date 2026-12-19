@@ -123,6 +123,7 @@ export function App() {
           <div className="study-progress"><div><span>Засвоєно <strong>{number(s.mastered)}</strong> із {number(s.words.length)}</span>
             <span>{number(session.completed.length)} за сесію</span></div><progress value={s.mastered} max={Math.max(1, s.words.length)}/></div>
           <p className="daily-views">Унікальних слів сьогодні <strong>{number(s.viewedToday)}</strong></p>
+          <p className="daily-views daily-trained">Опрацьовано сьогодні <strong>{number(s.trainedToday)}</strong></p>
           {current ? <>
             <StudyCard key={current.id + s.direction} word={current} edit={s.custom.get(current.id)} direction={s.direction}
               onView={s.recordView}
@@ -161,7 +162,7 @@ export function App() {
         </>}
         {view === 'dictionary' && <Dictionary words={s.allWords} custom={s.custom} reviews={s.reviews} edit={word => setEditor({ word })}/>}
         {view === 'statistics' && <Statistics words={s.catalog} retained={s.retained}
-          reviews={s.reviews} history={s.history} viewedToday={s.viewedToday}/>}
+          reviews={s.reviews} history={s.history} viewedToday={s.viewedToday} trainedToday={s.trainedToday}/>}
         {view === 'settings' && <Settings prefs={prefs} offline={offline} change={s.changePreferences}
           restart={s.restart} reload={s.reloadProgress} notify={setNotice}/>}
       </>}

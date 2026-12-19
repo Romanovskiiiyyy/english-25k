@@ -59,10 +59,9 @@ export function Settings({ prefs, offline, change, restart, reload, notify }: {
     </section>
     <section className="panel settings-panel"><h3>Офлайн і дані</h3><p className="muted">{offline.message}</p>
       <p className="muted">На iPhone відкрийте в Safari й виберіть «На початковий екран».</p>
-      {offline.update && <button onClick={() => {
-        window.dispatchEvent(new Event('english-update'))
-        offline.update?.postMessage('activate-update')
-      }}>Застосувати оновлення</button>}
+      {offline.update && <button onClick={() => window.dispatchEvent(new Event('english-update'))}>
+        Застосувати оновлення
+      </button>}
       <a href="./data/sources.html" target="_blank" rel="noreferrer">Джерела словника й ліцензії</a>
     </section>
     <dialog ref={confirmImport} className="confirm-dialog" onCancel={() => { imported.current = null }}>

@@ -155,12 +155,15 @@ progress::-moz-progress-bar { background: var(--accent); }
 .metrics > div span, .periods span, .chart-label { color: var(--muted); font-size: .82rem; }
 .panel { margin-top: 12px; }
 .panel p:last-child { margin-bottom: 0; }
-.periods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .periods > div { display: grid; justify-items: center; text-align: center; gap: 4px; }
+.metric-help { font-size: .82rem; }
+.chart-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 10px; }
 .chart { width: 100%; height: auto; display: block; }
 .chart-label { display: flex; justify-content: space-between; }
 .level-progress { display: grid; grid-template-columns: 30px 1fr 105px; align-items: center; gap: 8px; margin: 9px 0; }
 .level-progress small { color: var(--muted); text-align: right; }
+.level-progress .level-mastered { grid-column: 2 / -1; text-align: left; line-height: 1; }
 .level-estimates { grid-column: 2 / -1; line-height: 1; }
 .settings-panel label { display: grid; grid-template-columns: 1fr minmax(0, 2.2fr); gap: 8px; align-items: center; margin: 9px 0; }
 .settings-panel p { margin-bottom: 9px; }

@@ -37,13 +37,11 @@ export function useStudy(notify: (value: string) => void) {
     return () => subscription.unsubscribe()
   }, [today, notify])
 
-  const viewedToday = useMemo(() => {
-    const ids = new Set(dailyViews?.day === today ? dailyViews.ids : [])
-    for (const event of history) {
-      if (dayKey(new Date(event.at)) === today) ids.add(event.wordId)
-    }
-    return ids.size
-  }, [dailyViews, history, today])
+  const trainedTodayIds = useMemo(() => new Set(history.filter(event =>
+    dayKey(new Date(event.at)) === today).map(event => event.wordId)), [history, today])
+  const viewedToday = useMemo(() => new Set([
+    ...(dailyViews?.day === today ? dailyViews.ids : []), ...trainedTodayIds,
+  ]).size, [dailyViews, today, trainedTodayIds])
 
   const recordView = useCallback((wordId: string) => {
     const time = new Date()
@@ -237,7 +235,8 @@ export function useStudy(notify: (value: string) => void) {
 
   return {
     words, catalog, allWords, retained, reviews, history, custom, prefs, session, undo, ready, problem, current, mastered, direction, reviewQueue, nextReview,
-    changePreferences, finish, undoAnswer, saveCustom, toggleFavorite, restart, reloadProgress, viewedToday, recordView,
+    changePreferences, finish, undoAnswer, saveCustom, toggleFavorite, restart, reloadProgress,
+    viewedToday, trainedToday: trainedTodayIds.size, recordView,
   }
 }
 
